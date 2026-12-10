@@ -1,0 +1,117 @@
+<?php
+/**
+ * Settings → Chabad Mail: everything a Chabad house sets once.
+ *  - a checklist of what the site needs (CiviCRM, permalinks, files folder, cron, Google key, Gmail accounts)
+ *  - the Google sign-in key (Client ID + secret; the secret is stored encrypted) and the return address to give Google
+ *  - the optional shared team sign-in for /mail (WordPress admins can always sign in with their own WordPress login)
+ *  - where unsubscribe alerts go, and the SMTP2GO webhook address
+ */
+if ( ! defined( 'ABSPATH' ) ) exit;
+
+add_action( 'admin_menu', function () {
+	add_options_page( 'Chabad Mail', 'Chabad Mail', 'manage_options', 'cbm-setup', 'cbm_setup_page' );
+	add_submenu_page( '', 'Chabad Mail', 'Chabad Mail', 'manage_options', 'cbm-google', function () { // Google's return address lands here (handled in gmail.php)
+		echo '<div class="wrap"><p>Connecting… If nothing happens, <a href="' . esc_url( home_url( '/mail#accounts' ) ) . '">open Chabad Mail</a>.</p></div>';
+	} );
+} );
+
+add_action( 'admin_post_cbm_setup_save', function () {
+	if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+	check_admin_referer( 'cbm_setup' );
+	$in = wp_unslash( $_POST );
+	$g  = (array) get_option( 'cbm_google', array() );
+	$id = trim( sanitize_text_field( $in['g_id'] ?? '' ) );
+	$se = trim( (string) ( $in['g_secret'] ?? '' ) );
+	if ( '' === $id ) $g = array();
+	else { $g['id'] = $id; if ( '' !== $se ) $g['secret'] = cbm_g_enc( $se ); }
+	update_option( 'cbm_google', $g, false );
+
+	$u = trim( sanitize_text_field( $in['team_user'] ?? '' ) );
+	update_option( 'cbm_user', $u, false );
+	if ( ! empty( $in['team_off'] ) || '' === $u ) { delete_option( 'cbm_pass_hash' ); update_option( 'cbm_sessions', array(), false ); }
+	elseif ( '' !== (string) ( $in['team_pw'] ?? '' ) ) {
+		if ( strlen( (string) $in['team_pw'] ) < 10 ) { wp_safe_redirect( admin_url( 'options-general.php?page=cbm-setup&msg=short' ) ); exit; }
+		update_option( 'cbm_pass_hash', wp_hash_password( (string) $in['team_pw'] ), false );
+		update_option( 'cbm_sessions', array(), false ); // a new password signs everyone out
+	}
+	$to = trim( (string) ( $in['unsub_to'] ?? '' ) );
+	update_option( 'cbm_unsub_notify_to', '' === $to ? '' : ( is_email( $to ) ? sanitize_email( $to ) : get_option( 'admin_email' ) ), false );
+	wp_safe_redirect( admin_url( 'options-general.php?page=cbm-setup&msg=saved' ) );
+	exit;
+} );
+
+function cbm_setup_checks() {
+	$c = array();
+	$c[] = array( function_exists( 'civicrm_initialize' ) || class_exists( 'CRM_Core_Config' ) || is_plugin_active_safe( 'civicrm/civicrm.php' ), 'CiviCRM is installed on this WordPress site', 'Chabad Mail reads and writes your contacts in CiviCRM. Install CiviCRM for WordPress first.' );
+	$c[] = array( '' !== (string) get_option( 'permalink_structure' ), 'Pretty permalinks are on', 'Settings → Permalinks: choose anything except “Plain”, so yoursite/mail and the tracking links work.' );
+	$c[] = array( function_exists( 'openssl_encrypt' ), 'PHP has OpenSSL', 'Needed to keep the Gmail keys encrypted. Ask your host to enable the PHP openssl extension.' );
+	$c[] = array( is_dir( CBM_FILES ) && is_writable( CBM_FILES ), 'The private files folder is ready (' . esc_html( CBM_FILES ) . ')', 'Deactivate and activate the plugin, or create this folder and let the web server write to it.' );
+	$cron = defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON;
+	$c[] = array( (bool) wp_next_scheduled( 'cbm_sched_tick' ), 'The 5-minute timer runs (scheduled emails, snooze, reminders)' . ( $cron ? ' — WP-Cron is turned off here, so make sure a server cron job runs it' : '' ), 'Deactivate and activate the plugin. For reliable timing, have a server cron job run WordPress cron every 5 minutes.' );
+	list( $cid ) = cbm_g_client();
+	$c[] = array( '' !== $cid, 'A Google sign-in key is set', 'Fill in the Google sign-in key below (SETUP.md shows how to make one).' );
+	$n = count( array_filter( cbm_g_accounts(), function ( $a ) { return empty( $a['error'] ); } ) );
+	$c[] = array( $n > 0, $n ? $n . ' Gmail account' . ( $n > 1 ? 's' : '' ) . ' connected' : 'Gmail accounts connected', 'Open Chabad Mail → Accounts → Connect Gmail, once for each address (rabbi@, info@ …).' );
+	return $c;
+}
+function is_plugin_active_safe( $p ) { return in_array( $p, (array) get_option( 'active_plugins', array() ), true ); }
+
+function cbm_setup_page() {
+	if ( ! current_user_can( 'manage_options' ) ) return;
+	$g    = (array) get_option( 'cbm_google', array() );
+	$hook = home_url( '/m/h/' . get_option( 'cbm_hook_key', '' ) );
+	$msg  = sanitize_key( $_GET['msg'] ?? '' );
+	?>
+	<div class="wrap" style="max-width:860px">
+	<h1>Chabad Mail</h1>
+	<?php if ( 'saved' === $msg ) echo '<div class="notice notice-success"><p>Saved.</p></div>'; ?>
+	<?php if ( 'short' === $msg ) echo '<div class="notice notice-error"><p>The team password needs at least 10 characters. Nothing was changed.</p></div>'; ?>
+	<p><a class="button button-primary" href="<?php echo esc_url( home_url( '/mail' ) ); ?>">Open Chabad Mail</a> &nbsp; <a class="button" href="<?php echo esc_url( home_url( '/mail#accounts' ) ); ?>">Connect Gmail accounts</a></p>
+
+	<h2>Checklist</h2>
+	<table class="widefat striped" style="max-width:860px"><tbody>
+	<?php foreach ( cbm_setup_checks() as $x ) : ?>
+		<tr><td style="width:28px;font-size:18px"><?php echo $x[0] ? '<span style="color:#1e7a3c">✓</span>' : '<span style="color:#b3261e">✗</span>'; ?></td>
+		<td><strong><?php echo esc_html( $x[1] ); ?></strong><?php if ( ! $x[0] ) echo '<br><span style="color:#6b5f62">' . esc_html( $x[2] ) . '</span>'; ?></td></tr>
+	<?php endforeach; ?>
+	</tbody></table>
+
+	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+	<?php wp_nonce_field( 'cbm_setup' ); ?><input type="hidden" name="action" value="cbm_setup_save">
+
+	<h2>Google sign-in key</h2>
+	<p>Lets Chabad Mail open your Gmail inboxes. You make it once in Google Cloud for your own Google Workspace (SETUP.md, step 4).</p>
+	<table class="form-table" role="presentation">
+	<tr><th scope="row">Return address</th><td><input type="text" readonly class="large-text code" value="<?php echo esc_attr( admin_url( 'admin.php?page=cbm-google' ) ); ?>" onclick="this.select()"><p class="description">Paste this into Google Cloud → Credentials → your OAuth client → <em>Authorized redirect URIs</em>.</p></td></tr>
+	<tr><th scope="row"><label for="g_id">Client ID</label></th><td><input type="text" id="g_id" name="g_id" class="large-text code" value="<?php echo esc_attr( $g['id'] ?? '' ); ?>" placeholder="1234567890-abc.apps.googleusercontent.com"></td></tr>
+	<tr><th scope="row"><label for="g_secret">Client secret</label></th><td><input type="password" id="g_secret" name="g_secret" class="regular-text code" value="" placeholder="<?php echo ! empty( $g['secret'] ) ? 'Saved (leave empty to keep it)' : 'GOCSPX-…'; ?>" autocomplete="off"><p class="description">Stored encrypted.</p></td></tr>
+	</table>
+
+	<h2>Signing in at <?php echo esc_html( preg_replace( '#^https?://#', '', home_url( '/mail' ) ) ); ?></h2>
+	<p>Anyone who is an administrator on this WordPress site signs in with their <strong>normal WordPress username and password</strong>. You don’t need anything else.</p>
+	<p>Optional: a shared team login for staff who don’t have a WordPress account. They can read and send from every connected inbox.</p>
+	<table class="form-table" role="presentation">
+	<tr><th scope="row"><label for="team_user">Team username</label></th><td><input type="text" id="team_user" name="team_user" class="regular-text" value="<?php echo esc_attr( get_option( 'cbm_user', '' ) ); ?>" autocomplete="off"></td></tr>
+	<tr><th scope="row"><label for="team_pw">Team password</label></th><td><input type="password" id="team_pw" name="team_pw" class="regular-text" value="" placeholder="<?php echo get_option( 'cbm_pass_hash' ) ? 'Set (leave empty to keep it)' : 'At least 10 characters'; ?>" autocomplete="new-password">
+		<?php if ( get_option( 'cbm_pass_hash' ) ) : ?><p><label><input type="checkbox" name="team_off" value="1"> Turn off the team login (signs out everyone using it)</label></p><?php endif; ?></td></tr>
+	</table>
+
+	<h2>Alerts</h2>
+	<table class="form-table" role="presentation">
+	<tr><th scope="row"><label for="unsub_to">When someone unsubscribes, email</label></th><td><input type="email" id="unsub_to" name="unsub_to" class="regular-text" value="<?php echo esc_attr( get_option( 'cbm_unsub_notify_to', get_option( 'admin_email' ) ) ); ?>"><p class="description">Leave empty for no alert.</p></td></tr>
+	</table>
+	<?php submit_button( 'Save' ); ?>
+	</form>
+
+	<h2>SMTP2GO (optional)</h2>
+	<p>If CiviCRM sends through SMTP2GO, add this webhook in SMTP2GO → Settings → Webhooks (JSON; events: delivered, bounce, spam, reject, unsubscribe). Chabad Mail then shows delivered and bounced for every email.</p>
+	<p><input type="text" readonly class="large-text code" value="<?php echo esc_attr( $hook ); ?>" onclick="this.select()"></p>
+	</div>
+	<?php
+}
+
+// a link to the settings from the Plugins list
+add_filter( 'plugin_action_links_' . plugin_basename( __DIR__ . '/cb-mail.php' ), function ( $l ) {
+	array_unshift( $l, '<a href="' . esc_url( admin_url( 'options-general.php?page=cbm-setup' ) ) . '">Settings</a>' );
+	return $l;
+} );
