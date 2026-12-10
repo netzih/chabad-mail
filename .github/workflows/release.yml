@@ -1,0 +1,44 @@
+name: Release
+
+# Push a tag like v2.0.1 and this builds the WordPress plugin zip
+# and attaches it to a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the plugin version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VER=$(grep -m1 -oP '^\s*\*\s*Version:\s*\K[0-9.]+' cb-mail/cb-mail.php)
+          echo "tag=$TAG plugin=$VER"
+          [ "$TAG" = "$VER" ] || { echo "Tag $TAG does not match plugin Version $VER"; exit 1; }
+
+      - name: Build zips
+        run: |
+          # Plugin zip: upload in WordPress → Plugins → Add New → Upload Plugin
+          zip -qr chabad-mail-plugin.zip cb-mail
+          # Full package: plugin + setup guide + extras
+          zip -qr chabad-mail-full-package.zip cb-mail extras README.md SETUP.md
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          **To install:** download `chabad-mail-plugin.zip`, then in WordPress go to **Plugins → Add New → Upload Plugin**, choose the zip, and activate. Then open **Settings → Chabad Mail** and follow the checklist.
+
+          `chabad-mail-full-package.zip` also has the setup guide (SETUP.md) and the optional extras.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$GITHUB_REF_NAME" \
+            chabad-mail-plugin.zip chabad-mail-full-package.zip \
+            --title "Chabad Mail $GITHUB_REF_NAME" --notes-file notes.md
