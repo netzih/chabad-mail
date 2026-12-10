@@ -1397,7 +1397,7 @@
 			'<ol><li>If you already have a Chabad Mail icon with the Chabad logo on it, press and hold it and remove it first.</li>' +
 			(sam ? '<li>Tap the <b>☰</b> menu at the bottom, then <b>Add page to</b> → <b>Home screen</b>.</li>' :
 			'<li>Tap Chrome’s <b>⋮</b> menu (top right).</li><li>Tap <b>Install app</b>. If you only see <b>Add to home screen</b>, tap it and pick <b>Install</b>, not “Create shortcut”.</li>') +
-			'<li>Tap <b>Install</b>. The red envelope icon appears with your apps.</li></ol>' +
+			'<li>Tap <b>Install</b>. The Chabad Mail icon appears with your apps.</li></ol>' +
 			'<p class="small">If Chrome still only offers a shortcut, reload this page once, wait a few seconds, and try again.</p>') +
 			'<div class="row"><button type="button" class="cbm-send" data-x>OK</button></div></div>';
 		d.addEventListener('click', function (e) { if (e.target === d || e.target.closest('[data-x]')) d.remove(); });
