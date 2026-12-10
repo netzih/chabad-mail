@@ -155,7 +155,7 @@ function cbm_front_app( $extra ) {
 	?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>Chabad Mail</title>
-<link rel="icon" href="<?php echo esc_url( get_site_icon_url( 192 ) ); ?>">
+<link rel="icon" href="<?php echo esc_url( function_exists( 'cbm_pwa_icon' ) ? cbm_pwa_icon( 'icon-192-v3.png' ) : get_site_icon_url( 192 ) ); ?>">
 <?php if ( function_exists( 'cbm_pwa_head' ) ) cbm_pwa_head(); ?>
 <link rel="stylesheet" href="<?php echo esc_url( $u . 'app.css?ver=' . filemtime( $d . 'app.css' ) ); ?>">
 <style>html,body{margin:0;background:#f6f8fc}.cbm-front .cbm{height:100vh;height:100dvh}</style>
@@ -173,7 +173,7 @@ function cbm_front_login( $err, $user = '' ) {
 	?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>Sign in · Chabad Mail</title>
-<link rel="icon" href="<?php echo esc_url( get_site_icon_url( 192 ) ); ?>">
+<link rel="icon" href="<?php echo esc_url( function_exists( 'cbm_pwa_icon' ) ? cbm_pwa_icon( 'icon-192-v3.png' ) : get_site_icon_url( 192 ) ); ?>">
 <?php if ( function_exists( 'cbm_pwa_head' ) ) cbm_pwa_head(); ?>
 <style>
 :root { --maroon: #861f41; --maroon-d: #6a1733; --orange: #f26b21; --ink: #241a1e; --mut: #6f6468; --line: #e6dfe1; }

@@ -1389,6 +1389,20 @@
 	/* notifications settings */
 	function pushOk() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
 	function b64key(s) { var p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+	function installHelp() {
+		var d = document.createElement('div'); d.className = 'cbm-dlg';
+		var ios = /iPhone|iPad/i.test(navigator.userAgent), sam = /SamsungBrowser/i.test(navigator.userAgent);
+		d.innerHTML = '<div role="dialog" aria-label="Install Chabad Mail"><h2>' + ic('down') + 'Install Chabad Mail</h2>' +
+			(ios ? '<ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button.</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>' :
+			'<ol><li>If you already have a Chabad Mail icon with the Chabad logo on it, press and hold it and remove it first.</li>' +
+			(sam ? '<li>Tap the <b>☰</b> menu at the bottom, then <b>Add page to</b> → <b>Home screen</b>.</li>' :
+			'<li>Tap Chrome’s <b>⋮</b> menu (top right).</li><li>Tap <b>Install app</b>. If you only see <b>Add to home screen</b>, tap it and pick <b>Install</b>, not “Create shortcut”.</li>') +
+			'<li>Tap <b>Install</b>. The red envelope icon appears with your apps.</li></ol>' +
+			'<p class="small">If Chrome still only offers a shortcut, reload this page once, wait a few seconds, and try again.</p>') +
+			'<div class="row"><button type="button" class="cbm-send" data-x>OK</button></div></div>';
+		d.addEventListener('click', function (e) { if (e.target === d || e.target.closest('[data-x]')) d.remove(); });
+		app.appendChild(d);
+	}
 	function notifDlg() {
 		var d = document.createElement('div'); d.className = 'cbm-dlg';
 		var id = null; try { id = localStorage.getItem('cbm-push-id'); } catch (e) {}
@@ -2048,7 +2062,7 @@
 			return;
 		}
 		if ((t = e.target.closest('[data-unsnooze]'))) { api('g/unsnooze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid: +t.dataset.unsnooze }) }).then(function () { S.gcache = {}; toast('Back in your inbox.'); loadSnoozed(true); }).catch(function (er) { toast(er.message); }); return; }
-		if (e.target.closest('#cbm-install')) { var ev = window.cbmInstall; if (ev) { ev.prompt(); ev.userChoice.then(function (r) { if (r.outcome === 'accepted') { document.documentElement.classList.remove('cbm-can-install'); toast('Chabad Mail is installed. Find it with your apps.'); } }); } return; }
+		if (e.target.closest('#cbm-install')) { var ev = window.cbmInstall; if (!ev) { drawer(false); installHelp(); return; } if (ev) { ev.prompt(); ev.userChoice.then(function (r) { if (r.outcome === 'accepted') { document.documentElement.classList.remove('cbm-can-install'); toast('Chabad Mail is installed. Find it with your apps.'); } }); } return; }
 		if ((t = e.target.closest('[data-rdays]'))) { S.rdays = +t.dataset.rdays; loadReports(); return; }
 		if ((t = e.target.closest('[data-open]'))) { location.hash = 'm' + t.dataset.open; return; }
 		if ((t = e.target.closest('.cbm-more'))) { t.closest('.cbm-rl').innerHTML = t.dataset.more; return; }

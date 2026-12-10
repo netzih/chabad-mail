@@ -378,7 +378,9 @@ button.cbm-att:hover { background: #f8fafd; }
 /* install button only where the browser offers it (Android Chrome, desktop Chrome/Edge) and not inside the installed app */
 .cbm-install { display: none !important; }
 .cbm-can-install .cbm-install { display: flex !important; }
-@media (display-mode: standalone) { .cbm-can-install .cbm-install { display: none !important; } }
+@media (max-width: 782px) { .cbm-install { display: flex !important; } }
+@media (display-mode: standalone) { .cbm-install, .cbm-can-install .cbm-install { display: none !important; } }
+.cbm-dlg ol { margin: 0 0 12px; padding-left: 22px; line-height: 1.5; } .cbm-dlg ol li { margin: 4px 0; }
 
 /* ===== 2026-12-09 round 4: phone menu, tabs, floating compose, swipe, snooze, notifications ===== */
 .cbm-burger, .cbm-tabs, .cbm-fab, .cbm-scrim { display: none; }
