@@ -1,6 +1,6 @@
 # Chabad Mail
 
-A Gmail-style email app for a Chabad house, built into your own WordPress + CiviCRM website at **yoursite.org/mail**.
+A Gmail-style email client for a Chabad house, built into your own WordPress + CiviCRM website at **yoursite.org/mail**.
 
 - **One inbox** for all your Gmail addresses (rabbi@, info@, your youth address), each email labeled with the address it came to.
 - **See who read it:** opens and link clicks for every person, with security scanners filtered out.
