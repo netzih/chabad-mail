@@ -15,7 +15,7 @@ This guide is written for **Claude** (or a web person) to follow on the Chabad h
 | Pretty permalinks (anything but "Plain") | `wp option get permalink_structure` is not empty |
 | HTTPS | the site loads on `https://` |
 | Google Workspace for the Gmail addresses (rabbi@, info@ …) | the addresses are on the Chabad house's own domain |
-| *Optional:* SMTP2GO set as CiviCRM's outgoing mail | for delivered/bounced status and for addresses that are not Gmail |
+| *Optional:* **SMTP2GO** or **Amazon SES** for CiviCRM's outgoing mail | for addresses that are not Gmail, and for delivered/bounced status |
 
 Shell access with WP-CLI makes this easy. Without it, the plugin can be uploaded as a zip in wp-admin → Plugins → Add New → Upload.
 
@@ -78,7 +78,11 @@ Open **yoursite.org/mail** → **Accounts** → **Connect Gmail**, once for each
 
 - Chabad Mail sends from **Gmail** for every connected address, so those emails appear in that account's Sent folder.
 - The **From** list shows every connected Gmail address, plus CiviCRM's From addresses: **CiviCRM → Administer → Communications → Site Email Addresses** (in CiviCRM 5.x: "FROM Email Addresses"). Add each address there with the name people should see, for example `"Rabbi Levi Cohen" <rabbi@yourchabadhouse.org>`; otherwise the bare address is shown as the sender name.
-- Addresses that are **not** connected to Gmail go out through CiviCRM's outgoing mail (**Administer → System Settings → Outbound Email**). SMTP2GO works well here.
+- Addresses that are **not** connected to Gmail go out through CiviCRM's outgoing mail (**Administer → System Settings → Outbound Email**).
+- **Choose SMTP2GO or Amazon SES** in **Settings → Chabad Mail → Outgoing mail**: pick one, enter its SMTP username and password, Save. Chabad Mail fills in CiviCRM's Outbound Email for you (server, port, encrypted password). Or pick *Keep CiviCRM's own setting* to leave CiviCRM as it is.
+  - **SMTP2GO:** SMTP2GO → Sending → SMTP Users. Server `mail.smtp2go.com`, port 2525.
+  - **Amazon SES:** the sending domain must be a **verified identity** in SES and the account must be **out of the sandbox** (SES → Account dashboard → Request production access). SES → **SMTP settings → Create SMTP credentials** gives the SMTP username and password (not your AWS access keys). Enter your region (e.g. `us-east-1`); server `email-smtp.<region>.amazonaws.com`, port 587.
+  - Then send yourself a test from Chabad Mail (Compose → **Send test**).
 
 ## 7. Signing in at yoursite.org/mail
 
@@ -106,7 +110,9 @@ Chabad Mail already sends `no-store` headers, so most caches respect it. If the 
 
 ## 10. Optional extras
 
-- **SMTP2GO delivery status:** in SMTP2GO → Settings → Webhooks, add the webhook address shown at the bottom of Settings → Chabad Mail (JSON; events delivered, bounce, spam, reject, unsubscribe). Hard bounces are then put on hold in CiviCRM.
+- **Delivered / bounced status:** shown in Settings → Chabad Mail → *Delivered and bounced status*. Hard bounces are then put on hold in CiviCRM and spam complaints opted out.
+  - **SMTP2GO:** SMTP2GO → Settings → Webhooks → add the webhook address shown there (JSON; events delivered, bounce, spam, reject, unsubscribe).
+  - **Amazon SES:** AWS → **SNS → Topics → Create topic** (Standard, `chabad-mail`) → **Create subscription**, protocol **HTTPS**, endpoint = the Amazon SES address shown in Settings (Chabad Mail confirms the subscription by itself and checks Amazon's signature on every message). Then **SES → Identities →** your domain → **Notifications → Edit**: that topic for **Bounce, Complaint and Delivery**, and tick **Include original email headers**. Settings shows the connected topic and the last event.
 - **SMTP2GO login errors** (`SCRAM Server verification … not successful` in CiviCRM's log): copy `extras/civicrm-smtp2go-login-fix.php` into `wp-content/mu-plugins/`.
 - **Speed:** `extras/chabad-mail-lean.php` makes WordPress load only the plugins Chabad Mail needs for its own requests. Copy it into `wp-content/mu-plugins/` and **edit the `$keep` list** to the plugins this site really uses (Chabad Mail, CiviCRM, the site's mail plugin, its security plugin). Leave it out if unsure.
 - **Hebrew birthdays and yahrzeits** in *This week* appear when CiviCRM has the custom fields `Hebrew_Birth_Dates.Next_Hebrew_Birthday` / `Yahrzeit_Dates.Next_Hebrew_Yahrzeit` (as made by the common Jewish CiviCRM extensions). Without them, birthdays from the normal birth date still work.

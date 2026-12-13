@@ -58,6 +58,7 @@
 	};
 	function ic(n) { return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + P[n] + '"/></svg>'; }
 	function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+	function OUT() { return String((S.boot && S.boot.outname) || 'your mail server').replace(/[<>&"']/g, ''); } // 2.2: SMTP2GO, Amazon SES, … (Settings → Chabad Mail → Outgoing mail)
 	function $(s, r) { return (r || document).querySelector(s); }
 	function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
 
@@ -128,7 +129,7 @@
 			'<button class="cbm-nav cbm-install" id="cbm-install" type="button">' + ic('down') + '<span>Install app</span></button>' +
 			(C.signout ? '<a class="cbm-nav cbm-out" href="' + esc(C.signout) + '">' + ic('out') + '<span>Sign out</span></a>' : '') +
 			(C.admin ? '<a class="cbm-nav cbm-out" href="' + esc(C.admin) + '">' + ic('back') + '<span>WordPress admin</span></a>' : '') +
-			'<p class="cbm-note">' + (hasG() ? 'Inbox shows your connected Google accounts. Mail from them is sent through Gmail; other addresses go through SMTP2GO.' : 'Sent through CiviCRM (SMTP2GO).') + ' Opens and link clicks are tracked, and every email you send is saved on the person\'s CiviCRM record.</p></nav>' +
+			'<p class="cbm-note">' + (hasG() ? 'Inbox shows your connected Google accounts. Mail from them is sent through Gmail; other addresses go through ' + OUT() + '.' : 'Sent through CiviCRM (' + OUT() + ').') + ' Opens and link clicks are tracked, and every email you send is saved on the person\'s CiviCRM record.</p></nav>' +
 			'<nav class="cbm-tabs" id="cbm-tabs" aria-label="Main folders"></nav>' +
 			'<main class="cbm-main" id="cbm-main"></main>' +
 			'<button type="button" class="cbm-fab" id="cbm-fab" aria-label="Compose">' + ic('edit') + '<span>Compose</span></button><div class="cbm-scrim" id="cbm-scrim"></div>';
@@ -267,7 +268,7 @@
 		var VL = { human: ['ok', 'Likely person'], unsure: ['warn', 'Uncertain'], auto: ['gray', 'Automated'] };
 		var tl = m.events.map(function (e) {
 			var name = multi ? pl(esc(who[e.msg_id]), wem[e.msg_id]) + ' ' : '';
-			var D = { delivered: 'Delivered to their mail server', bounce: 'Bounced', delayed: 'Delivery delayed, retrying', reject: 'Rejected by SMTP2GO', spam: 'Marked as spam', unsubscribe: 'Unsubscribed', resubscribe: 'Resubscribed' };
+			var D = { delivered: 'Delivered to their mail server', bounce: 'Bounced', delayed: 'Delivery delayed, retrying', reject: 'Rejected by ' + OUT(), spam: 'Marked as spam', unsubscribe: 'Unsubscribed', resubscribe: 'Resubscribed' };
 			var dest = e.url ? '<span class="u">' + esc(e.url) + '</span>' + (e.via_old ? ' <small>(through a link quoted from an earlier email)</small>' : '') : '';
 			var what = e.type === 'open'
 				? (multi ? name + 'opened it' : 'Opened') + (e.client ? ' <small>(' + esc(e.client) + ')</small>' : '')
@@ -285,7 +286,7 @@
 				'<dt>Browser</dt><dd>' + esc(e.ua || '(none given)') + '</dd></dl></details>' : '';
 			return '<li class="' + (e.verdict === 'auto' ? 'auto' : e.verdict === 'unsure' ? 'unsure' : '') + '"><time>' + esc(fmt(e.at, 1)) + '</time><span>' + what + lab + det + '</span></li>';
 		}).join('');
-		tl += '<li><time>' + esc(fmt(m.date, 1)) + '</time><span>Sent' + (m.sent_by ? ' by ' + esc(m.sent_by) : '') + (m.via === 'gmail' ? ' from Gmail' : ' through SMTP2GO') + '</span></li>';
+		tl += '<li><time>' + esc(fmt(m.date, 1)) + '</time><span>Sent' + (m.sent_by ? ' by ' + esc(m.sent_by) : '') + (m.via === 'gmail' ? ' from Gmail' : ' through ' + OUT()) + '</span></li>';
 		var sum = g ? (g.opens ? 'Opened ' + g.opens + '×' : 'Not opened yet') + (g.clicks ? ' · ' + g.clicks + ' click' + (g.clicks > 1 ? 's' : '') : '') + (g.uclicks ? ' · ' + g.uclicks + ' uncertain' : '') + '. Sent as one email, so opens and clicks count for everyone together' : (multi ? opened + ' of ' + m.recipients.length + ' opened' : '');
 		return '<section class="cbm-track"><h3>' + ic('eye') + 'Tracking <span>' + esc(sum) + '</span></h3>' +
 			'<table><thead><tr><th>Recipient</th><th>Status</th><th>Opens</th><th>Clicks</th><th>Last activity</th></tr></thead><tbody>' + rows + '</tbody></table>' +
@@ -1596,9 +1597,9 @@
 		if (!CW) return;
 		sepUpdate();
 		var h = $('.cbm-cwf .hint', CW.el), g = isGmailFrom(CW.sel.value), n = allAddr().length;
-		h.innerHTML = ic('eye') + (g ? 'Gmail · tracked' : 'SMTP2GO · tracked');
+		h.innerHTML = ic('eye') + (g ? 'Gmail · tracked' : OUT() + ' · tracked');
 		var sepOn = n > 1 && $('.cbm-sep input', CW.el).checked;
-		h.title = sepOn ? 'Each person gets their own email; nobody sees the others. Opens and clicks are tracked for each person.' : g ? 'Sent from this account’s Gmail and saved in its Sent folder. ' + (n > 1 ? 'With several people it is one email, so opens and clicks are counted together.' : 'Opens and link clicks are tracked.') : 'Sent through SMTP2GO; everyone sees the To and Cc lines, and each person is tracked separately.';
+		h.title = sepOn ? 'Each person gets their own email; nobody sees the others. Opens and clicks are tracked for each person.' : g ? 'Sent from this account’s Gmail and saved in its Sent folder. ' + (n > 1 ? 'With several people it is one email, so opens and clicks are counted together.' : 'Opens and link clicks are tracked.') : 'Sent through ' + OUT() + '; everyone sees the To and Cc lines, and each person is tracked separately.';
 	}
 	function people(h) { // "A <a@x>, "B, C" <b@x>" → [{name, email}]
 		var out = [], re = /\s*(?:"([^"]*)"|([^,<"]*?))\s*<([^>]+)>|([^\s,<>"]+@[^\s,<>"]+)/g, m;
@@ -1847,7 +1848,7 @@
 			var list = S.boot.from.map(emailOf).concat(a.accounts.map(function (x) { return x.email; }), S.boot.suggest || []).filter(function (e, i, l) { return e && l.indexOf(e) === i; });
 			var back = location.href.split('#')[0].replace(/([?&])cbm_g=[^&]*&?/, '$1').replace(/[?&]$/, '');
 			var link = function (e, label) { return '<a class="cbm-btn2" href="' + esc(a.connect + '&back=' + encodeURIComponent(back) + (e ? '&email=' + encodeURIComponent(e) : '')) + '">' + label + '</a>'; };
-			d.firstChild.innerHTML = '<h2>Accounts</h2><p>Connected Google accounts show up in the Inbox, and email you send from them goes out through Gmail and is saved in that account’s Sent folder. Addresses that aren’t connected send through SMTP2GO.</p>' +
+			d.firstChild.innerHTML = '<h2>Accounts</h2><p>Connected Google accounts show up in the Inbox, and email you send from them goes out through Gmail and is saved in that account’s Sent folder. Addresses that aren’t connected send through ' + esc(OUT()) + '.</p>' +
 				'<ul class="cbm-accts">' + list.map(function (e) {
 					var x = by[e], st = x ? (x.ok ? '<span class="cbm-chip ok">' + ic('check') + 'Connected</span>' : '<span class="cbm-chip bad">' + ic('error') + 'Needs reconnecting</span>') : '<span class="cbm-chip">Not connected</span>';
 					return '<li><b>' + esc(e) + '</b>' + st + '<span class="sp"></span>' + (a.can_connect ? (x ? (x.ok ? '' : link(e, 'Reconnect')) + '<button type="button" class="cbm-btn2" data-rm="' + esc(e) + '">Remove</button>' : link(e, 'Connect Gmail')) : '') + '</li>';
@@ -1856,7 +1857,7 @@
 				'<div class="row"><button type="button" class="cbm-send" data-x>Done</button></div>';
 			d.querySelectorAll('[data-rm]').forEach(function (b) {
 				b.onclick = function () {
-					if (!confirm('Disconnect ' + b.dataset.rm + '? Its mail will no longer show here, and email from it will go through SMTP2GO.')) return;
+					if (!confirm('Disconnect ' + b.dataset.rm + '? Its mail will no longer show here, and email from it will go through ' + OUT() + '.')) return;
 					api('g/accounts/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: b.dataset.rm }) }).then(function () { location.reload(); }).catch(function (e) { toast(e.message); });
 				};
 			});

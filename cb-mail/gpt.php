@@ -4,7 +4,7 @@
  * ChatGPT connects to outside systems as "plugins" (custom MCP servers). Plugins only offer OAuth or no authentication,
  * so the secret key is part of the address: POST <site>/m/a/<key> (Streamable HTTP, JSON answers, no sessions).
  * Tools: get_info, find_people, send_email, save_draft, list_emails, get_email_tracking — they run the same code as the
- * Mail page (tracking, CiviCRM activities, {first_name}, {unsubscribe}, scheduling, drafts, Gmail or SMTP2GO).
+ * Mail page (tracking, CiviCRM activities, {first_name}, {unsubscribe}, scheduling, drafts, Gmail or the outgoing mail service).
  *
  * Key: Settings → Chabad Mail → ChatGPT (or wp eval 'echo cbm_gpt_new_key();'). Only its SHA-256 is stored
  * (option cbm_gpt_key); making a new one turns the old address off. Requests act as WordPress user option cbm_gpt_user

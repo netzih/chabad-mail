@@ -10,6 +10,7 @@ A Gmail-style email app for a Chabad house, built into your own WordPress + Civi
 - **Send later, never on Shabbat;** snooze, follow-up reminders, templates, signatures per address, undo send.
 - **Everything lands in CiviCRM** as an activity on the person’s record.
 - **Phone app** you can install, with private notifications for opens, clicks and new mail.
+- **SMTP2GO or Amazon SES** for outgoing mail, chosen in Settings, with delivered/bounced status from either.
 - **Send from ChatGPT** (optional): ask ChatGPT to write and send a tracked email; it asks you before every send.
 - Runs on **your own server**. Your mail and contacts never go anywhere else.
 
@@ -17,7 +18,7 @@ A Gmail-style email app for a Chabad house, built into your own WordPress + Civi
 
 Read **[SETUP.md](SETUP.md)**. If you use Claude, tell it: *“Install Chabad Mail on my site using SETUP.md.”*
 
-You need WordPress with CiviCRM on the same site, Google Workspace for your Gmail addresses, and (optional) SMTP2GO.
+You need WordPress with CiviCRM on the same site, Google Workspace for your Gmail addresses, and (optional) SMTP2GO or Amazon SES.
 
 ## What’s in this package
 
