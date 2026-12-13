@@ -10,6 +10,7 @@ A Gmail-style email app for a Chabad house, built into your own WordPress + Civi
 - **Send later, never on Shabbat;** snooze, follow-up reminders, templates, signatures per address, undo send.
 - **Everything lands in CiviCRM** as an activity on the person’s record.
 - **Phone app** you can install, with private notifications for opens, clicks and new mail.
+- **Send from ChatGPT** (optional): ask ChatGPT to write and send a tracked email; it asks you before every send.
 - Runs on **your own server**. Your mail and contacts never go anywhere else.
 
 ## Install

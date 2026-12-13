@@ -112,6 +112,7 @@ Chabad Mail already sends `no-store` headers, so most caches respect it. If the 
 - **Hebrew birthdays and yahrzeits** in *This week* appear when CiviCRM has the custom fields `Hebrew_Birth_Dates.Next_Hebrew_Birthday` / `Yahrzeit_Dates.Next_Hebrew_Yahrzeit` (as made by the common Jewish CiviCRM extensions). Without them, birthdays from the normal birth date still work.
 - **Website forms fill themselves in:** when someone clicks a link in a Chabad Mail email to this site, Gravity Forms fields (name, email, phone, address) fill in automatically. Nothing to set up.
 - **Phone app:** on Android, open yoursite.org/mail in Chrome → ⋮ → **Install app** (or ☰ → **Install app** inside Chabad Mail). If Chrome only shows **Add to home screen**, tap it and pick **Install**, not "Create shortcut" — a shortcut just opens a browser tab. On iPhone, Safari → Share → **Add to Home Screen**. Notifications: in the app, ☰ → Notifications.
+- **Send from ChatGPT:** in **Settings → Chabad Mail → ChatGPT** click **Make my ChatGPT address** and copy it (shown once). On chatgpt.com: **Plugins** (chatgpt.com/plugins) → **+** → **Add custom MCP server** → Name `Chabad Mail`, Server URL = that address, Authentication **No authentication** (the secret is in the address) → **Create as a plugin** → install it. Then in any chat type `@`, pick Chabad Mail and ask (“email the volunteers a reminder about Sunday”). ChatGPT finds people in CiviCRM, shows the email and asks before every send; emails are tracked and saved to CiviCRM like any other. ChatGPT reaches the site at `/m/a/…` with the user agent `openai-mcp`: if a firewall or Cloudflare’s “Block AI bots” setting blocks it, allow that path. **Make a new address** turns the old one off; **Turn off** disconnects it.
 
 ## Updating
 
@@ -123,4 +124,4 @@ Deactivate and delete the plugin in wp-admin. Its tables (`*_cbm_*`), options (`
 
 ## Privacy
 
-Everything stays on the Chabad house's own server. Gmail keys are encrypted. Phone notifications pass through the browser's push service **empty**; the phone fetches the text from the site itself. Opens and clicks are recorded per person for the Chabad house's own use.
+Everything stays on the Chabad house's own server. Gmail keys are encrypted. Phone notifications pass through the browser's push service **empty**; the phone fetches the text from the site itself. Opens and clicks are recorded per person for the Chabad house's own use. If you connect ChatGPT, what you ask it to look up or send (names, addresses, the email itself, open and click results) goes to ChatGPT; nothing is shared until you connect it.

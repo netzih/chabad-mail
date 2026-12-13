@@ -5,6 +5,7 @@
  *  - the Google sign-in key (Client ID + secret; the secret is stored encrypted) and the return address to give Google
  *  - the optional shared team sign-in for /mail (WordPress admins can always sign in with their own WordPress login)
  *  - where unsubscribe alerts go, and the SMTP2GO webhook address
+ *  - the ChatGPT plugin address (gpt.php): make one (shown once) or turn it off
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 
@@ -37,6 +38,21 @@ add_action( 'admin_post_cbm_setup_save', function () {
 	$to = trim( (string) ( $in['unsub_to'] ?? '' ) );
 	update_option( 'cbm_unsub_notify_to', '' === $to ? '' : ( is_email( $to ) ? sanitize_email( $to ) : get_option( 'admin_email' ) ), false );
 	wp_safe_redirect( admin_url( 'options-general.php?page=cbm-setup&msg=saved' ) );
+	exit;
+} );
+
+// ChatGPT plugin address (gpt.php): make a new secret address, or turn it off
+add_action( 'admin_post_cbm_gpt', function () {
+	if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+	check_admin_referer( 'cbm_gpt' );
+	if ( 'off' === ( $_POST['do'] ?? '' ) ) { delete_option( 'cbm_gpt_key' ); $m = 'gptoff'; }
+	else {
+		$k = cbm_gpt_new_key();
+		update_option( 'cbm_gpt_user', get_current_user_id(), false ); // ChatGPT emails use this person's signature
+		set_transient( 'cbm_gpt_show_' . get_current_user_id(), home_url( '/m/a/' . $k ), 10 * MINUTE_IN_SECONDS ); // shown once
+		$m = 'gptnew';
+	}
+	wp_safe_redirect( admin_url( 'options-general.php?page=cbm-setup&msg=' . $m . '#chatgpt' ) );
 	exit;
 } );
 
@@ -106,6 +122,35 @@ function cbm_setup_page() {
 	<h2>SMTP2GO (optional)</h2>
 	<p>If CiviCRM sends through SMTP2GO, add this webhook in SMTP2GO → Settings → Webhooks (JSON; events: delivered, bounce, spam, reject, unsubscribe). Chabad Mail then shows delivered and bounced for every email.</p>
 	<p><input type="text" readonly class="large-text code" value="<?php echo esc_attr( $hook ); ?>" onclick="this.select()"></p>
+
+	<h2 id="chatgpt">ChatGPT (optional)</h2>
+	<p>Lets you write and send tracked emails by asking ChatGPT, for example “email the volunteers a reminder about Sunday”. ChatGPT looks people up in CiviCRM, shows you the email, and sends it through Chabad Mail only after you approve. Tracking, CiviCRM and unsubscribe work like any other Chabad Mail email.</p>
+	<?php
+	$show = get_transient( 'cbm_gpt_show_' . get_current_user_id() );
+	if ( $show ) delete_transient( 'cbm_gpt_show_' . get_current_user_id() );
+	if ( 'gptoff' === $msg ) echo '<div class="notice notice-success inline"><p>The ChatGPT address is turned off.</p></div>';
+	if ( $show ) : ?>
+		<div class="notice notice-warning inline" style="padding:12px 14px"><p><strong>Your ChatGPT address. Copy it now: it is shown only once.</strong> Anyone who has it can send email as you, so keep it private.</p>
+		<p><input type="text" readonly class="large-text code" value="<?php echo esc_attr( $show ); ?>" onclick="this.select()"></p></div>
+	<?php elseif ( get_option( 'cbm_gpt_key' ) ) : ?>
+		<p><strong>On.</strong> Emails sent from ChatGPT use <?php $gu = get_userdata( cbm_gpt_uid() ); echo esc_html( $gu ? $gu->display_name : 'an administrator' ); ?>’s signature. Lost the address? Make a new one (the old one stops working).</p>
+	<?php endif; ?>
+	<ol>
+		<li>Click <strong><?php echo get_option( 'cbm_gpt_key' ) ? 'Make a new ChatGPT address' : 'Make my ChatGPT address'; ?></strong> below and copy the address.</li>
+		<li>On chatgpt.com go to <strong>Plugins</strong> (chatgpt.com/plugins) → <strong>+</strong> → <strong>Add custom MCP server</strong>.</li>
+		<li>Name: <code>Chabad Mail</code>. Server URL: the address. Authentication: <strong>No authentication</strong> (the secret is in the address). Tick <em>I understand</em> → <strong>Create as a plugin</strong>, then install it.</li>
+		<li>In any chat type <code>@</code>, pick Chabad Mail, and ask. ChatGPT asks you before every send.</li>
+	</ol>
+	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline">
+		<?php wp_nonce_field( 'cbm_gpt' ); ?><input type="hidden" name="action" value="cbm_gpt"><input type="hidden" name="do" value="new">
+		<?php submit_button( get_option( 'cbm_gpt_key' ) ? 'Make a new ChatGPT address' : 'Make my ChatGPT address', get_option( 'cbm_gpt_key' ) ? 'secondary' : 'primary', 'submit', false, get_option( 'cbm_gpt_key' ) ? array( 'onclick' => "return confirm('The old ChatGPT address will stop working. Continue?')" ) : null ); ?>
+	</form>
+	<?php if ( get_option( 'cbm_gpt_key' ) ) : ?>
+	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;margin-left:8px">
+		<?php wp_nonce_field( 'cbm_gpt' ); ?><input type="hidden" name="action" value="cbm_gpt"><input type="hidden" name="do" value="off">
+		<?php submit_button( 'Turn off', 'delete', 'submit', false ); ?>
+	</form>
+	<?php endif; ?>
 	</div>
 	<?php
 }
