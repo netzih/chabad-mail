@@ -76,7 +76,7 @@ add_action( 'cbm_sched_tick', function () {
 		$res = cbm_g_call( $r['acct'], 'POST', 'threads/' . $r['thread'] . '/modify', array(), array( 'addLabelIds' => array( 'INBOX', 'UNREAD' ) ) );
 		if ( is_wp_error( $res ) ) continue; // try again next time
 		$wpdb->update( cbm_snooze_table(), array( 'status' => 'back' ), array( 'id' => (int) $r['id'] ) );
-		if ( function_exists( 'cbm_push_notify' ) ) cbm_push_notify( 'mail', 'Back from snooze' . ( $r['sender'] ? ': ' . $r['sender'] : '' ), $r['subject'] ? $r['subject'] : '(no subject)', '/mail#t/' . rawurlencode( $r['acct'] ) . '/' . $r['thread'], 's' . $r['thread'] );
+		if ( function_exists( 'cbm_push_notify' ) ) cbm_push_notify( 'mail', 'Back from snooze' . ( $r['sender'] ? ': ' . $r['sender'] : '' ), $r['subject'] ? $r['subject'] : '(no subject)', cbm_app_rel( '#t/' ) . rawurlencode( $r['acct'] ) . '/' . $r['thread'], 's' . $r['thread'] );
 	}
 	if ( $due ) delete_transient( 'cbm_gunread' );
 }, 25 );

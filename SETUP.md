@@ -97,6 +97,7 @@ These addresses must **never be cached** and must not be blocked:
 - `/mail` (and everything under it)
 - `/m/` (open and click tracking, unsubscribe, prefill: `/m/o/`, `/m/c/`, `/m/u/`, `/m/p/`, `/m/n/`, `/m/h/`)
 - `/wp-json/cbmail/`
+- the app's own address, if you use one (all of it)
 
 Chabad Mail already sends `no-store` headers, so most caches respect it. If the site uses a page cache plugin (WP Rocket, LiteSpeed, W3TC …) or Cloudflare cache rules, add these as exclusions. If Cloudflare's bot protection is strict, allow `/m/` (email apps fetch it).
 
@@ -117,7 +118,16 @@ Chabad Mail already sends `no-store` headers, so most caches respect it. If the 
 - **Speed:** `extras/chabad-mail-lean.php` makes WordPress load only the plugins Chabad Mail needs for its own requests. Copy it into `wp-content/mu-plugins/` and **edit the `$keep` list** to the plugins this site really uses (Chabad Mail, CiviCRM, the site's mail plugin, its security plugin). Leave it out if unsure.
 - **Hebrew birthdays and yahrzeits** in *This week* appear when CiviCRM has the custom fields `Hebrew_Birth_Dates.Next_Hebrew_Birthday` / `Yahrzeit_Dates.Next_Hebrew_Yahrzeit` (as made by the common Jewish CiviCRM extensions). Without them, birthdays from the normal birth date still work.
 - **Website forms fill themselves in:** when someone clicks a link in a Chabad Mail email to this site, Gravity Forms fields (name, email, phone, address) fill in automatically. Nothing to set up.
-- **Phone app:** on Android, open yoursite.org/mail in Chrome → ⋮ → **Install app** (or ☰ → **Install app** inside Chabad Mail). If Chrome only shows **Add to home screen**, tap it and pick **Install**, not "Create shortcut" — a shortcut just opens a browser tab. On iPhone, Safari → Share → **Add to Home Screen**. Notifications: in the app, ☰ → Notifications.
+- **Own address for the app** (like `mail.yoursite.org` instead of `yoursite.org/mail`):
+  1. In the hosting panel, add the subdomain with its **document root set to the same folder as the WordPress site** (Plesk: Websites & Domains → Add Subdomain; cPanel: Domains → Create A New Domain). Settings → Chabad Mail shows the folder.
+     If the host insists on a separate folder for the subdomain, put two files in that folder instead:
+     `index.php` → `<?php define( 'WP_USE_THEMES', true ); require '/full/path/to/wordpress/wp-blog-header.php';`
+     `.htaccess` (Apache/LiteSpeed) → `RewriteEngine On` / `RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]` / `RewriteRule ^index\.php$ - [L]` / `RewriteRule . /index.php [L]` (on nginx: `try_files $uri /index.php?$args;`).
+  2. Turn on **HTTPS** for it (Let's Encrypt). If DNS is at Cloudflare or the registrar, add a record for `mail` the same as the website's. With Cloudflare, don't cache anything on that address.
+  3. **Settings → Chabad Mail → Own address**: type it, press **Check**, then **Use this address**. From then on `yoursite.org/mail` and wp-admin → Mail send everyone there, still signed in; tracking links in new emails use it; older links keep working. Anyone who installed the phone app reinstalls it from the new address.
+  - **Switch back** at any time with the button in the same place (or `wp option update cbm_app_live 0`). Nothing else is needed on the main site: only Chabad Mail answers on the own address, every other path there goes to the website.
+- **Location of opens and clicks:** on by default. Chabad Mail downloads two free databases from DB-IP (city, about 125 MB, and internet provider, about 10 MB) into the private files folder within minutes of installing, and refreshes them monthly. If the site also runs the Chabad Stats plugin, its provider table is used instead. Switch it off in **Settings → Chabad Mail → Location of opens and clicks** (the files are then deleted). Sites behind Cloudflare can turn on *Add visitor location headers* (Rules → Managed Transforms) for city data straight from Cloudflare.
+- **Phone app:** on Android, open yoursite.org/mail (or the own address) in Chrome → ⋮ → **Install app** (or ☰ → **Install app** inside Chabad Mail). If Chrome only shows **Add to home screen**, tap it and pick **Install**, not "Create shortcut" — a shortcut just opens a browser tab. On iPhone, Safari → Share → **Add to Home Screen**. Notifications: in the app, ☰ → Notifications.
 - **Send from ChatGPT:** in **Settings → Chabad Mail → ChatGPT** click **Make my ChatGPT address** and copy it (shown once). On chatgpt.com: **Plugins** (chatgpt.com/plugins) → **+** → **Add custom MCP server** → Name `Chabad Mail`, Server URL = that address, Authentication **No authentication** (the secret is in the address) → **Create as a plugin** → install it. Then in any chat type `@`, pick Chabad Mail and ask (“email the volunteers a reminder about Sunday”). ChatGPT finds people in CiviCRM, shows the email and asks before every send; emails are tracked and saved to CiviCRM like any other. ChatGPT reaches the site at `/m/a/…` with the user agent `openai-mcp`: if a firewall or Cloudflare’s “Block AI bots” setting blocks it, allow that path. **Make a new address** turns the old one off; **Turn off** disconnects it.
 
 ## Updating
@@ -130,4 +140,4 @@ Deactivate and delete the plugin in wp-admin. Its tables (`*_cbm_*`), options (`
 
 ## Privacy
 
-Everything stays on the Chabad house's own server. Gmail keys are encrypted. Phone notifications pass through the browser's push service **empty**; the phone fetches the text from the site itself. Opens and clicks are recorded per person for the Chabad house's own use. If you connect ChatGPT, what you ask it to look up or send (names, addresses, the email itself, open and click results) goes to ChatGPT; nothing is shared until you connect it.
+Everything stays on the Chabad house's own server. Gmail keys are encrypted. The location of an open or click is looked up on the server itself, from downloaded databases; readers' addresses are never sent anywhere. Phone notifications pass through the browser's push service **empty**; the phone fetches the text from the site itself. Opens and clicks are recorded per person for the Chabad house's own use. If you connect ChatGPT, what you ask it to look up or send (names, addresses, the email itself, open and click results) goes to ChatGPT; nothing is shared until you connect it.

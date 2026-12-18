@@ -1,14 +1,14 @@
 <?php
 /**
  * Plugin Name: Chabad Mail
- * Description: A Gmail-style email client for your Chabad house at yoursite/mail: all your Gmail inboxes in one place, personal sends to up to 300 people, open and click tracking, a full history of every person from CiviCRM, and a phone app. Settings → Chabad Mail to set it up.
- * Version: 2.2.0
+ * Description: A Gmail-style email client for your Chabad house at yoursite/mail (or its own address, like mail.yourdomain.org): all your Gmail inboxes in one place, personal sends to up to 300 people, open and click tracking with the reader's location, a full history of every person from CiviCRM, and a phone app. Settings → Chabad Mail to set it up.
+ * Version: 2.3.0
  * Author: ChabadBuffalo.com
  * Requires PHP: 8.0
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'CBM_VER', '2.2.0' );
+define( 'CBM_VER', '2.3.0' );
 define( 'CBM_NEW_DAYS', 3 ); // a new open/click stops counting as new after this many days
 // attachments and keys: outside the web root when the host allows it, else a locked folder in wp-content
 define( 'CBM_FILES', ( is_writable( dirname( ABSPATH ) ) || is_dir( dirname( ABSPATH ) . '/cb-mail-files' ) ) ? dirname( ABSPATH ) . '/cb-mail-files' : WP_CONTENT_DIR . '/cb-mail-files' );
@@ -80,6 +80,16 @@ function cbm_install() {
   ip varchar(45) NOT NULL DEFAULT '',
   country char(2) NOT NULL DEFAULT '',
   host varchar(255) NOT NULL DEFAULT '',
+  city varchar(80) NOT NULL DEFAULT '',
+  region varchar(80) NOT NULL DEFAULT '',
+  postal varchar(16) NOT NULL DEFAULT '',
+  tz varchar(40) NOT NULL DEFAULT '',
+  lat decimal(7,4) NULL,
+  lon decimal(7,4) NULL,
+  asn int(10) unsigned NOT NULL DEFAULT 0,
+  isp varchar(120) NOT NULL DEFAULT '',
+  lang varchar(60) NOT NULL DEFAULT '',
+  ref varchar(255) NOT NULL DEFAULT '',
   verdict varchar(6) NOT NULL DEFAULT '',
   reason varchar(255) NOT NULL DEFAULT '',
   created_at datetime NOT NULL,
@@ -114,12 +124,13 @@ add_action( 'admin_init', function () { if ( get_option( 'cbm_db' ) !== CBM_VER 
 
 /* ---------- tracking: /m/o/<token> (pixel) and /m/c/<token>/<n> (link) — see track.php ---------- */
 
-/** Tracking links (/m/…) live on this site. Advanced: option cbm_track_map {"otherdomain.org":"https://www.otherdomain.org/m/"}
- *  sends a second website's emails through that site's own /m/ (it then needs a relay; see SETUP.md). */
+/** Tracking links (/m/…) live on this site, or on the app's own address once that is switched on (older links keep working).
+ *  Advanced: option cbm_track_map {"otherdomain.org":"https://www.otherdomain.org/m/"} sends a second website's emails
+ *  through that site's own /m/ (it then needs a relay; see SETUP.md). */
 function cbm_track_base( $from ) {
 	$dom = substr( (string) strrchr( cbm_email_of( $from ), '@' ), 1 );
 	$map = (array) get_option( 'cbm_track_map', array() );
-	return $map[ $dom ] ?? home_url( '/m/' );
+	return $map[ $dom ] ?? ( function_exists( 'cbm_app_live' ) && cbm_app_live() ? 'https://' . cbm_app_host() . '/m/' : home_url( '/m/' ) );
 }
 
 function cbm_client( $ua ) {
@@ -163,8 +174,10 @@ add_action( 'admin_enqueue_scripts', function ( $hook ) {
 	wp_localize_script( 'cbm', 'CBM', array( 'root' => esc_url_raw( rest_url( 'cbmail/v1/' ) ), 'nonce' => wp_create_nonce( 'wp_rest' ) ) );
 } );
 
+require_once __DIR__ . '/apphost.php'; // the app's own address, like mail.yourdomain.org (optional; Settings → Chabad Mail)
 require_once __DIR__ . '/front.php';
 require_once __DIR__ . '/track.php';
+require_once __DIR__ . '/where.php'; // city, provider, device for each open/click
 require_once __DIR__ . '/webhook.php';
 require_once __DIR__ . '/ses.php'; // Amazon SES delivery status (SNS) + name of the outgoing mail service
 require_once __DIR__ . '/gmail.php';
@@ -183,6 +196,8 @@ require_once __DIR__ . '/snooze.php'; // 2026-12-09: snooze // 2026-12-09: kept 
 require_once __DIR__ . '/settings.php';
 require_once __DIR__ . '/extras.php'; // 2026-12-09: templates, person panel, resend, follow-ups, best time, this week, quiet hours, signatures per address // 2026-12-09: Settings (default From, undo time, start folder…)
 require_once __DIR__ . '/person.php'; require_once __DIR__ . '/people.php'; // 2026-12-10: People folder, notes, nudge, chip scores // 2026-12-10: person popup (everything about one person + engagement)
+require_once __DIR__ . '/sendjson.php'; // attachments in small pieces, send as JSON when the normal upload fails + browser error log
+require_once __DIR__ . '/actlog.php'; // every action in Chabad Mail is logged and shown on Activity
 require_once __DIR__ . '/gpt.php'; // ChatGPT plugin (MCP) at /m/a/<secret>: send tracked emails by asking ChatGPT
 require_once __DIR__ . '/activity.php'; // 2026-12-09: Activity page (every open/click/delivery/unsubscribe/send, newest first)
 require_once __DIR__ . '/prefill-forms.php'; // Gravity Forms on this site fill themselves in when someone comes from a Chabad Mail link
@@ -466,7 +481,7 @@ function cbm_r_message( WP_REST_Request $req ) {
 	$wpdb->query( $wpdb->prepare( "UPDATE {$t['b']} SET seen_at = UTC_TIMESTAMP() WHERE id = %d", $b['id'] ) );
 	$ms   = $wpdb->get_results( $wpdb->prepare( "SELECT id, kind, contact_id, email, name, status, error, delivery, delivery_at, delivery_note, activity_id, opens, clicks, uopens, uclicks, first_open, last_open, last_click, sent_at FROM {$t['m']} WHERE batch_id = %d ORDER BY id", $b['id'] ), ARRAY_A );
 	$ids  = array_map( 'intval', wp_list_pluck( $ms, 'id' ) );
-	$evs  = $ids ? $wpdb->get_results( "SELECT msg_id, type, link_index, url, client, ua, ip, country, host, verdict, reason, auto, created_at FROM {$t['e']} WHERE msg_id IN (" . implode( ',', $ids ) . ') ORDER BY id DESC LIMIT 300', ARRAY_A ) : array();
+	$evs  = $ids ? $wpdb->get_results( "SELECT msg_id, type, link_index, url, client, ua, ip, country, host, city, region, postal, tz, lat, lon, asn, isp, lang, ref, verdict, reason, auto, created_at FROM {$t['e']} WHERE msg_id IN (" . implode( ',', $ids ) . ') ORDER BY id DESC LIMIT 300', ARRAY_A ) : array();
 	$z    = function ( $d ) { return $d ? $d . 'Z' : null; };
 	$recips = array();
 	$group  = null;
@@ -485,12 +500,21 @@ function cbm_r_message( WP_REST_Request $req ) {
 		$fin = $e['url'] ? cbm_dest_of( $e['url'] ) : null; // an old tracking link quoted from an earlier email → where it really goes
 		$events[] = array( 'msg_id' => (int) $e['msg_id'], 'type' => $e['type'], 'url' => $fin ? $fin : ( $e['url'] ? cbm_unsafe( $e['url'] ) : $e['url'] ), 'via_old' => (bool) $fin, 'link' => null === $e['link_index'] ? null : (int) $e['link_index'],
 			'client' => $e['client'], 'ua' => $e['ua'], 'ip' => $e['ip'], 'country' => $e['country'], 'host' => $e['host'], 'verdict' => $e['verdict'] ? $e['verdict'] : ( $e['auto'] ? 'auto' : '' ), 'reason' => $e['reason'],
+			'where' => in_array( $e['type'], array( 'open', 'click' ), true ) ? cbm_where( $e ) : null,
 			'auto' => (bool) $e['auto'], 'at' => $e['created_at'] . 'Z', 'sec' => max( 0, strtotime( $e['created_at'] . ' UTC' ) - strtotime( $b['created_at'] . ' UTC' ) ) );
+	}
+	if ( function_exists( 'cbm_last_place' ) ) { // 2026-12-15: opens whose address is not the reader's (Gmail, Yahoo, Apple, data centers) also show the person's last known place
+		$em = array(); $need = array();
+		foreach ( $ms as $m ) if ( 'all' !== $m['kind'] ) $em[ (int) $m['id'] ] = strtolower( (string) $m['email'] );
+		$hid = function ( $ev ) use ( $em ) { return ! empty( $ev['where'] ) && 'auto' !== $ev['verdict'] && ! in_array( $ev['where']['kind'], array( 'real', 'mobile', '' ), true ) && isset( $em[ $ev['msg_id'] ] ); };
+		foreach ( $events as $ev ) if ( $hid( $ev ) ) $need[ $em[ $ev['msg_id'] ] ] = 1;
+		$last = $need ? cbm_last_place( array_keys( $need ) ) : array();
+		foreach ( $events as $k => $ev ) if ( $hid( $ev ) && isset( $last[ $em[ $ev['msg_id'] ] ] ) ) $events[ $k ]['where']['last'] = $last[ $em[ $ev['msg_id'] ] ];
 	}
 	$user = get_userdata( (int) $b['sent_by'] );
 	return array(
 		'id' => (int) $b['id'], 'subject' => $b['subject'], 'from' => $b['from_header'], 'html' => $b['body_html'], 'date' => $b['created_at'] . 'Z',
-		'sent_by' => $user ? $user->display_name : (string) parse_url( home_url( '/mail' ), PHP_URL_HOST ) . '/mail', 'attachments' => array_values( array_map( function ( $a ) { return array( 'name' => $a['name'], 'size' => $a['size'] ); }, (array) json_decode( $b['attachments'], true ) ) ),
+		'sent_by' => $user ? $user->display_name : preg_replace( '#^https://|/$#', '', cbm_app_url() ), 'attachments' => array_values( array_map( function ( $a ) { return array( 'name' => $a['name'], 'size' => $a['size'] ); }, (array) json_decode( $b['attachments'], true ) ) ),
 		'recipients' => $recips, 'events' => $events, 'group' => $group, 'via' => $b['via'], 'separate' => ! empty( $b['separate'] ), 'gthread' => (string) ( $b['gmail_thread'] ?? '' ),
 	);
 }
@@ -538,7 +562,9 @@ function cbm_r_send( WP_REST_Request $req ) {
 			if ( $total > CBM_MAX_BYTES ) return new WP_Error( 'cbm', 'Attachments can be up to 20 MB in total.', array( 'status' => 400 ) );
 			$clean = sanitize_file_name( $name );
 			$path  = $dir . '/' . $clean;
-			if ( ! move_uploaded_file( $files['files']['tmp_name'][ $k ], $path ) ) return new WP_Error( 'cbm', 'Could not save an attachment.', array( 'status' => 500 ) );
+			$tmpf  = $files['files']['tmp_name'][ $k ];
+			$moved = ! empty( $GLOBALS['cbm_json_tmp'][ $tmpf ] ) ? rename( $tmpf, $path ) : move_uploaded_file( $tmpf, $path ); // 2026-12-11: JSON sends (sendjson.php)
+			if ( ! $moved ) return new WP_Error( 'cbm', 'Could not save an attachment.', array( 'status' => 500 ) );
 			$type   = wp_check_filetype( $clean );
 			$atts[] = array( 'path' => $path, 'name' => $clean, 'size' => (int) $files['files']['size'][ $k ], 'mime' => $type['type'] ? $type['type'] : 'application/octet-stream' );
 		}

@@ -162,7 +162,9 @@ function cbm_g_r_accounts() {
 	return array(
 		'accounts' => $out,
 		'can_connect' => $can,
-		'connect' => $can ? add_query_arg( array( 'action' => 'cbm_gconnect', '_wpnonce' => wp_create_nonce( 'cbm_gconnect' ) ), admin_url( 'admin-post.php' ) ) : '',
+		'connect' => ! $can ? '' : ( cbm_on_app_host() // on the app's own address there is no WordPress cookie, so go through yoursite/mail, which checks this signed, timed link and the admin's WordPress sign-in (apphost.php)
+			? home_url( '/mail' ) . '?gconnect=' . time() . '.' . hash_hmac( 'sha256', 'gconnect|' . get_current_user_id() . '|' . time(), wp_salt( 'auth' ) )
+			: add_query_arg( array( 'action' => 'cbm_gconnect', '_wpnonce' => wp_create_nonce( 'cbm_gconnect' ) ), admin_url( 'admin-post.php' ) ) ),
 	);
 }
 function cbm_g_r_remove( WP_REST_Request $req ) {
@@ -322,7 +324,7 @@ function cbm_g_r_list( WP_REST_Request $req ) {
 		$row = array(
 			'acct' => $e, 'id' => $t['id'], 'accts' => array( $e ),
 			'from' => implode( ', ', array_slice( array_keys( $people ), -3 ) ), 'to' => cbm_g_hdr( $last, 'To' ),
-			'subject' => cbm_g_hdr( $first, 'Subject' ), 'snippet' => html_entity_decode( (string) ( $last['snippet'] ?? '' ), ENT_QUOTES, 'UTF-8' ),
+			'subject' => html_entity_decode( cbm_g_hdr( $first, 'Subject' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'snippet' => html_entity_decode( (string) ( $last['snippet'] ?? '' ), ENT_QUOTES, 'UTF-8' ),
 			'date' => gmdate( 'c', (int) ( (int) $last['internalDate'] / 1000 ) ), 'ts' => (int) $last['internalDate'],
 			'count' => count( $ms ), 'unread' => $unread, 'starred' => $star, 'attach' => $att,
 			'pe' => $pe ?: ( preg_match( '/[^\s<>",]+@[^\s<>",]+/', cbm_g_hdr( $last, 'To' ), $pm ) && ! in_array( strtolower( $pm[0] ), $own, true ) ? strtolower( $pm[0] ) : '' ),
@@ -386,7 +388,7 @@ function cbm_g_r_thread( WP_REST_Request $req ) {
 		}
 		$out[] = array(
 			'id' => $m['id'], 'from' => cbm_g_hdr( $m, 'From' ), 'to' => cbm_g_hdr( $m, 'To' ), 'cc' => cbm_g_hdr( $m, 'Cc' ), 'reply_to' => cbm_g_hdr( $m, 'Reply-To' ),
-			'subject' => cbm_g_hdr( $m, 'Subject' ), 'date' => gmdate( 'c', (int) ( (int) $m['internalDate'] / 1000 ) ), 'mid' => cbm_g_hdr( $m, 'Message-ID' ), 'refs' => cbm_g_hdr( $m, 'References' ),
+			'subject' => html_entity_decode( cbm_g_hdr( $m, 'Subject' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'date' => gmdate( 'c', (int) ( (int) $m['internalDate'] / 1000 ) ), 'mid' => cbm_g_hdr( $m, 'Message-ID' ), 'refs' => cbm_g_hdr( $m, 'References' ),
 			'snippet' => html_entity_decode( (string) ( $m['snippet'] ?? '' ), ENT_QUOTES, 'UTF-8' ), 'unread' => in_array( 'UNREAD', $lb, true ), 'sent' => in_array( 'SENT', $lb, true ),
 			'html' => cbm_clean_ours( $html ), 'atts' => $parts['atts'], // no live pixels of ours in your own view or in quotes
 		);

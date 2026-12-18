@@ -34,7 +34,7 @@ function cbm_act_r_list( WP_REST_Request $req ) {
 	$t      = cbm_t();
 	$lim    = 120;
 	$before = preg_match( '/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/', (string) $req['before'] ) ? (string) $req['before'] : gmdate( 'Y-m-d H:i:s', time() + 60 );
-	$type   = in_array( (string) $req['type'], array( 'open', 'click', 'delivery', 'sent' ), true ) ? (string) $req['type'] : 'all';
+	$type   = in_array( (string) $req['type'], array( 'open', 'click', 'delivery', 'sent', 'you' ), true ) ? (string) $req['type'] : 'all';
 	$auto   = ! empty( $req['auto'] );
 	$items  = array();
 	$who    = function ( $r ) { return 'all' === $r['kind'] ? 'Someone' : ( '' !== trim( (string) $r['name'] ) ? $r['name'] : $r['email'] ); };
@@ -43,17 +43,23 @@ function cbm_act_r_list( WP_REST_Request $req ) {
 	if ( in_array( $type, array( 'all', 'open', 'click' ), true ) ) {
 		$types = 'all' === $type ? "'open','click'" : "'" . $type . "'";
 		$verd  = $auto ? "'human','unsure','auto'" : "'human','unsure'";
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT e.id, e.type, e.url, e.client, e.verdict, e.reason, e.created_at, m.id mid, m.name, m.email, m.kind, b.id bid, b.subject, b.seen_at
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT e.id, e.type, e.url, e.client, e.verdict, e.reason, e.created_at, e.ua, e.ip, e.host, e.country, e.city, e.region, e.postal, e.asn, m.id mid, m.name, m.email, m.kind, b.id bid, b.subject, b.seen_at
 			FROM {$t['e']} e JOIN {$t['m']} m ON m.id = e.msg_id JOIN {$t['b']} b ON b.id = m.batch_id
 			WHERE e.created_at <= %s AND e.type IN ($types) AND e.verdict IN ($verd) ORDER BY e.created_at DESC, e.id DESC LIMIT %d", $before, $lim ), ARRAY_A );
 		foreach ( $rows as $r ) {
 			$items[] = array(
 				'key' => 'e' . $r['id'], 'type' => $r['type'], 'at' => $r['created_at'], 'batch' => (int) $r['bid'], 'msg' => (int) $r['mid'],
 				'who' => $who( $r ), 'email' => 'all' === $r['kind'] ? '' : $r['email'], 'subject' => (string) $r['subject'],
-				'url' => 'click' === $r['type'] ? (string) $r['url'] : '', 'client' => (string) $r['client'], 'verdict' => (string) $r['verdict'], 'reason' => (string) $r['reason'],
+				'url' => 'click' === $r['type'] ? (string) $r['url'] : '', 'client' => (string) $r['client'], 'verdict' => (string) $r['verdict'], 'reason' => (string) $r['reason'], 'place' => function_exists( 'cbm_place_short' ) ? cbm_place_short( $r ) : '',
 				'new' => 'human' === $r['verdict'] && $r['created_at'] > (string) $r['seen_at'], 'seen_at' => (string) $r['seen_at'],
 			);
 		}
+	}
+	if ( function_exists( 'cbm_last_place' ) ) { // 2026-12-15: no place of their own for this one (Gmail, Yahoo, Apple…) → the person's last known place
+		$need = array();
+		foreach ( $items as $it ) if ( in_array( $it['type'], array( 'open', 'click' ), true ) && '' === ( $it['place'] ?? '' ) && '' !== $it['email'] && 'auto' !== $it['verdict'] ) $need[ strtolower( $it['email'] ) ] = 1;
+		$last = $need ? cbm_last_place( array_keys( $need ) ) : array();
+		foreach ( $items as $k => $it ) if ( in_array( $it['type'], array( 'open', 'click' ), true ) && '' === ( $it['place'] ?? '' ) && 'auto' !== $it['verdict'] && isset( $last[ strtolower( $it['email'] ) ] ) ) $items[ $k ]['place'] = cbm_last_text( $last[ strtolower( $it['email'] ) ] );
 	}
 	// delivery events (SMTP2GO): delivered grouped per email per minute; problems one line each
 	if ( in_array( $type, array( 'all', 'delivery' ), true ) ) {
@@ -97,6 +103,9 @@ function cbm_act_r_list( WP_REST_Request $req ) {
 		}
 	}
 
+	// 2026-12-11 (user: "activity should show every thing that happens on chabad mail"): your actions, failed send attempts (actlog.php)
+	if ( in_array( $type, array( 'all', 'sent', 'you' ), true ) && function_exists( 'cbm_log_items' ) ) $items = array_merge( $items, cbm_log_items( $before, $lim, 'sent' === $type ) );
+
 	usort( $items, function ( $a, $b ) { return strcmp( $b['at'], $a['at'] ) ?: strcmp( $b['key'], $a['key'] ); } );
 	$more  = count( $items ) > $lim;
 	$items = array_slice( $items, 0, $lim );
@@ -105,7 +114,7 @@ function cbm_act_r_list( WP_REST_Request $req ) {
 	// seen: each email shown gets seen_at = newest activity shown for it (newer activity that arrives later stays new)
 	if ( empty( $req['peek'] ) ) {
 		$upto = array();
-		foreach ( $items as $it ) if ( $it['batch'] && 'sent' !== $it['type'] && ( ! isset( $upto[ $it['batch'] ] ) || $it['at'] > $upto[ $it['batch'] ] ) ) $upto[ $it['batch'] ] = $it['at'];
+		foreach ( $items as $it ) if ( $it['batch'] && ! in_array( $it['type'], array( 'sent', 'action' ), true ) && ( ! isset( $upto[ $it['batch'] ] ) || $it['at'] > $upto[ $it['batch'] ] ) ) $upto[ $it['batch'] ] = $it['at'];
 		foreach ( $upto as $bid => $at ) $wpdb->query( $wpdb->prepare( "UPDATE {$t['b']} SET seen_at = %s WHERE id = %d AND (seen_at IS NULL OR seen_at < %s)", $at, $bid, $at ) );
 	}
 	// 2026-12-09 (user): activity on a REPLY you sent (Gmail, "Re: …") opens that person's conversation — their copy of the

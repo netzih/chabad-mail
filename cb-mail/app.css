@@ -47,7 +47,7 @@
 
 /* list */
 .cbm-row { display: grid; grid-template-columns: 220px 1fr auto 82px; align-items: center; gap: 16px; height: 44px; padding: 0 16px 0 22px; border-bottom: 1px solid #f1f1f1; cursor: pointer; }
-.cbm-row:hover { box-shadow: inset 1px 0 0 #dadce0, inset -1px 0 0 #dadce0, 0 1px 2px 0 rgba(60,64,67,.3), 0 1px 3px 1px rgba(60,64,67,.15); position: relative; z-index: 1; }
+@media (hover: hover) { .cbm-row:hover { box-shadow: inset 1px 0 0 #dadce0, inset -1px 0 0 #dadce0, 0 1px 2px 0 rgba(60,64,67,.3), 0 1px 3px 1px rgba(60,64,67,.15); position: relative; z-index: 1; } } /* 2026-12-14: phones kept the shadow on the last tapped row */
 .cbm-who, .cbm-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbm-who { font-weight: 600; }
 .cbm-line .s { font-weight: 600; }
@@ -380,6 +380,17 @@ button.cbm-att:hover { background: #f8fafd; }
 .cbm-can-install .cbm-install { display: flex !important; }
 @media (max-width: 782px) { .cbm-install { display: flex !important; } }
 @media (display-mode: standalone) { .cbm-install, .cbm-can-install .cbm-install { display: none !important; } }
+/* after-install "Turn on notifications?" popup (2026-12-14) */
+.cbm-notifask > div:focus { outline: 0; }
+.cbm-notifask > div { width: 400px; text-align: center; padding: 28px 24px 20px; }
+.cbm-notifask .cbm-na-ic { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--sel); color: var(--blue); margin-bottom: 14px; }
+.cbm-notifask .cbm-na-ic svg { width: 28px; height: 28px; }
+.cbm-notifask h2 { font-size: 22px; margin-bottom: 8px; }
+.cbm-notifask p { font-size: 15px; line-height: 1.5; margin-bottom: 4px; }
+.cbm-notifask .row { justify-content: center; gap: 10px; margin-top: 20px; }
+.cbm-notifask .row button { height: 44px; padding: 0 24px; border-radius: 22px; font-size: 15px; min-width: 120px; justify-content: center; }
+.cbm.dark .cbm-notifask .cbm-na-ic { background: #004a77; color: #c2e7ff; }
+@media (max-width: 480px) { .cbm-notifask .row { flex-direction: column-reverse; } .cbm-notifask .row button { width: 100%; } }
 .cbm-dlg ol { margin: 0 0 12px; padding-left: 22px; line-height: 1.5; } .cbm-dlg ol li { margin: 4px 0; }
 
 /* ===== 2026-12-09 round 4: phone menu, tabs, floating compose, swipe, snooze, notifications ===== */
@@ -572,7 +583,7 @@ html.cbm-dk, html.cbm-dk body, html.cbm-dk .cbm-body { background: #1b1c1e !impo
 .cbm.dark .cbm-bar, .cbm.dark .cbm-row, .cbm.dark .cbm-track td, .cbm.dark .cbm-track th, .cbm.dark .cbm-f, .cbm.dark .cbm-tools, .cbm.dark .cbm-accts li, .cbm.dark .cbm-setrow, .cbm.dark .cbm-track tr { border-color: var(--line) !important; }
 .cbm.dark .cbm-row.g, .cbm.dark .cbm-row.g.sw:not(.unread) { background: #1f2023; }
 .cbm.dark .cbm-row.g.unread, .cbm.dark .cbm-row.fresh, .cbm.dark .cbm-row.sw { background: var(--panel); }
-.cbm.dark .cbm-row:hover { box-shadow: inset 1px 0 0 #4a4d52, inset -1px 0 0 #4a4d52, 0 1px 3px rgba(0,0,0,.6); }
+@media (hover: hover) { .cbm.dark .cbm-row:hover { box-shadow: inset 1px 0 0 #4a4d52, inset -1px 0 0 #4a4d52, 0 1px 3px rgba(0,0,0,.6); } }
 .cbm.dark .cbm-cw, .cbm.dark .cbm-dlg > div, .cbm.dark .cbm-ac, .cbm.dark .cbm-fill-pop, .cbm.dark .cbm-later-pop, .cbm.dark .cbm-tile, .cbm.dark .cbm-tip, .cbm.dark button.cbm-att, .cbm.dark .cbm-acsel { background: var(--panel); color: var(--ink); }
 .cbm.dark .cbm-cwh { background: #2f3236; }
 .cbm.dark .cbm-ed { color: #e3e3e3; }
@@ -836,3 +847,32 @@ button.pp-em:hover, a.pp-em:hover { background: var(--hov); }
   .cbm-pill .q { grid-area: e; justify-self: start; margin: 2px 0 0; }
   .cbm-pill button { grid-area: x; }
 }
+
+/* 2026-12-11: Activity — your actions; a failed one says why */
+.cbm-arow .at .cbm-aerr { display: block; margin: 2px 0 0; color: #b3261e; }
+
+/* 2026-12-11: attachment check + image preview in compose */
+.cbm-cw-atts span { flex-wrap: wrap; max-width: 100%; }
+.cbm-cw-atts span img { width: 40px; height: 40px; object-fit: cover; border-radius: 3px; margin-left: -4px; }
+.cbm-cw-atts em { font-style: normal; font-weight: 500; color: var(--mut); }
+.cbm-cw-atts em.ok { color: #188038; }
+.cbm-cw-atts em.bad { color: #b3261e; }
+.cbm-cw-atts span.bad { background: #fce8e6; }
+/* 2026-12-14 polish: a little air between Compose and Inbox on wide screens (they touched) */
+@media (min-width: 783px) { .cbm-rail > .cbm-compose { margin-bottom: 12px; } }
+
+/* where an open/click came from (2026-12-15, where.php) */
+.cbm-wh{display:flex;gap:5px;align-items:flex-start;margin-top:2px;font-size:12px;line-height:1.45;color:var(--mut);overflow-wrap:anywhere}
+.cbm-wh svg{width:14px;height:14px;flex:none;margin-top:2px;fill:currentColor}
+.cbm-wh b{font-weight:600;color:#202124}
+.cbm-wh.not b{font-weight:500;color:var(--mut);font-style:italic}
+.cbm-tl li.auto .cbm-wh b{color:inherit}
+.cbm-tl dd a{color:var(--blue)}
+.cbm-tl{max-height:420px}
+.cbm-wh .ls,.cbm-wh.not .ls b{font-style:normal}
+.cbm-wh.not .ls b{font-weight:600;color:#202124}
+/* drop files onto compose (2026-12-15) */
+.cbm-cw.drop{outline:3px dashed var(--blue);outline-offset:-3px}
+.cbm-cw.drop::after{content:'Drop files to attach';position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:rgba(232,240,254,.93);color:var(--blue);font-size:18px;font-weight:600;border-radius:inherit;pointer-events:none}
+.cbm-cw.min.drop::after{font-size:13px}
+.cbm.dark .cbm-cw.drop::after{background:rgba(0,40,70,.93);color:#c2e7ff}

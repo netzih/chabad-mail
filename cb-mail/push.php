@@ -60,7 +60,7 @@ function cbm_vapid_auth( $endpoint ) {
 	$p   = parse_url( $endpoint );
 	$aud = $p['scheme'] . '://' . $p['host'];
 	$h   = cbm_b64u( wp_json_encode( array( 'typ' => 'JWT', 'alg' => 'ES256' ) ) );
-	$c   = cbm_b64u( wp_json_encode( array( 'aud' => $aud, 'exp' => time() + 12 * 3600, 'sub' => home_url( '/mail' ) ) ) );
+	$c   = cbm_b64u( wp_json_encode( array( 'aud' => $aud, 'exp' => time() + 12 * 3600, 'sub' => cbm_app_live() ? 'https://' . cbm_app_host() . '/' : home_url( '/mail' ) ) ) );
 	$key = cbm_vapid_key();
 	if ( ! $key || ! openssl_sign( "$h.$c", $der, $key, OPENSSL_ALGO_SHA256 ) ) return null;
 	return 'vapid t=' . "$h.$c." . cbm_b64u( cbm_der2raw( $der ) ) . ', k=' . cbm_vapid_pub();
@@ -110,7 +110,15 @@ add_action( 'init', function () {
 	if ( ! $id ) { echo '{"items":[]}'; exit; }
 	$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT id, payload FROM ' . cbm_push_table() . ' WHERE sub_id = %s AND created_at > %s ORDER BY id LIMIT 20', $id, gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ), ARRAY_A );
 	$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . cbm_push_table() . ' WHERE sub_id = %s OR created_at < %s', $id, gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ) );
-	echo wp_json_encode( array( 'items' => array_map( function ( $r ) { return json_decode( $r['payload'], true ); }, $rows ) ) );
+	$items = array_map( function ( $r ) { return json_decode( $r['payload'], true ); }, $rows );
+	// 2026-12-17 (user: "notification should include what it is"): two events close together wake the phone twice; the first wake takes both,
+	// so the second found nothing and showed a bare "You have new activity". Now the second gets the last ones again (again=1) and the phone
+	// redraws them quietly under the same tag instead of a generic one.
+	$last = get_option( 'cbm_push_last', array() ); if ( ! is_array( $last ) ) $last = array();
+	$again = 0;
+	if ( $items ) { $last[ $id ] = array( 't' => time(), 'items' => array_slice( $items, -4 ) ); update_option( 'cbm_push_last', $last, false ); }
+	elseif ( ! empty( $last[ $id ] ) && time() - (int) $last[ $id ]['t'] < 900 ) { $items = $last[ $id ]['items']; $again = 1; }
+	echo wp_json_encode( array( 'items' => $items, 'again' => $again ) );
 	exit;
 }, 0 );
 
@@ -122,7 +130,7 @@ add_action( 'rest_api_init', function () {
 function cbm_push_prefs_in( $req ) { $p = (array) json_decode( (string) $req['prefs'], true ); return array( 'mail' => ! empty( $p['mail'] ), 'opens' => ! empty( $p['opens'] ), 'clicks' => ! empty( $p['clicks'] ) ); }
 function cbm_push_r_info( WP_REST_Request $req ) {
 	$id = (string) $req['id']; $s = cbm_push_subs();
-	return array( 'key' => cbm_vapid_pub(), 'on' => isset( $s[ $id ] ), 'prefs' => $s[ $id ]['prefs'] ?? array( 'mail' => true, 'opens' => true, 'clicks' => true ) );
+	return array( 'key' => cbm_vapid_pub(), 'on' => isset( $s[ $id ] ), 'prefs' => $s[ $id ]['prefs'] ?? array( 'mail' => false, 'opens' => true, 'clicks' => true ) ); // 2026-12-17 (user): activity only by default, new mail off
 }
 function cbm_push_r_sub( WP_REST_Request $req ) {
 	$sub = (array) json_decode( (string) $req['sub'], true );
@@ -146,7 +154,7 @@ function cbm_push_r_test( WP_REST_Request $req ) {
 	global $wpdb;
 	$id = (string) $req['id']; $subs = cbm_push_subs();
 	if ( ! isset( $subs[ $id ] ) ) return new WP_Error( 'cbm', 'Notifications are off on this device.', array( 'status' => 404 ) );
-	$wpdb->insert( cbm_push_table(), array( 'sub_id' => $id, 'payload' => wp_json_encode( array( 'title' => 'Chabad Mail', 'body' => 'Notifications are working on this phone.', 'url' => '/mail', 'tag' => 'test' ) ), 'created_at' => current_time( 'mysql', true ) ) );
+	$wpdb->insert( cbm_push_table(), array( 'sub_id' => $id, 'payload' => wp_json_encode( array( 'title' => 'Chabad Mail', 'body' => 'Notifications are working on this phone.', 'url' => cbm_app_rel(), 'tag' => 'test' ) ), 'created_at' => current_time( 'mysql', true ) ) );
 	return cbm_push_wake( $id ) ? array( 'ok' => true ) : new WP_Error( 'cbm', 'The push service did not accept it. Try turning notifications off and on again.', array( 'status' => 502 ) );
 }
 
@@ -160,7 +168,10 @@ add_action( 'cbm_human_event', function ( $ev ) {
 	if ( ! $m ) return;
 	$who  = 'all' === $m['kind'] ? 'Someone' : ( '' !== trim( (string) $m['name'] ) ? $m['name'] : $m['email'] );
 	$subj = '“' . wp_html_excerpt( (string) $m['subject'], 70, '…' ) . '”';
-	$url  = '/mail?box=activity'; // 2026-12-09 (user): a notification opens the Activity page (newest first), not the whole email
+	$pl   = function_exists( 'cbm_place_short' ) ? cbm_place_short( $ev ) : ''; // 2026-12-15: where they were, when the address is the reader's own
+	if ( ! $pl && 'all' !== $m['kind'] && function_exists( 'cbm_last_place' ) && ( $lp = cbm_last_place( array( $m['email'] ) ) ) ) $pl = cbm_last_text( reset( $lp ) ); // Gmail etc.: their last known place
+	if ( $pl ) $subj .= ' · ' . $pl;
+	$url  = cbm_app_rel( '?box=activity' ); // 2026-12-09 (user): a notification opens the Activity page (newest first), not the whole email
 	if ( 'open' === $ev['type'] ) {
 		// only the first real open of this copy (people often reopen an email many times)
 		$n = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t['e']} WHERE msg_id = %d AND verdict = 'human' AND type IN ('open','click') AND id <> %d", (int) $m['id'], (int) $ev['id'] ) );
@@ -197,7 +208,7 @@ function cbm_push_check_mail() {
 			if ( is_wp_error( $d ) ) continue;
 			$from = preg_replace( '/\s*<[^>]+>\s*$/', '', (string) cbm_g_hdr( $d, 'From' ) );
 			$from = trim( $from, " \"'" );
-			cbm_push_notify( 'mail', $from ? $from : 'New email', (string) cbm_g_hdr( $d, 'Subject' ) . ( count( cbm_g_accounts() ) > 1 ? '  ·  ' . $e : '' ), '/mail#t/' . rawurlencode( $e ) . '/' . $msg['threadId'], 'm' . $msg['threadId'] );
+			cbm_push_notify( 'mail', $from ? $from : 'New email', (string) cbm_g_hdr( $d, 'Subject' ) . ( count( cbm_g_accounts() ) > 1 ? '  ·  ' . $e : '' ), cbm_app_rel( '#t/' ) . rawurlencode( $e ) . '/' . $msg['threadId'], 'm' . $msg['threadId'] );
 		}
 	}
 	if ( ! isset( $seen['_init'] ) ) { $seen['_init'] = time(); $changed = true; }

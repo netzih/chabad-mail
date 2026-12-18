@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 
 function cbm_track_hosts_rx() {
 	$h = array( preg_replace( '/^www\./', '', (string) parse_url( home_url(), PHP_URL_HOST ) ) );
+	if ( function_exists( 'cbm_app_host' ) && cbm_app_host() ) array_unshift( $h, cbm_app_host() ); // the app's own address (apphost.php): tracking links of new emails use it
 	foreach ( array_keys( (array) get_option( 'cbm_track_map', array() ) ) as $d ) $h[] = preg_replace( '/^www\./', '', strtolower( (string) $d ) );
 	return implode( '|', array_map( function ( $x ) { return preg_quote( $x, '#' ); }, array_unique( array_filter( $h ) ) ) );
 }
@@ -156,12 +157,14 @@ function cbm_track() {
 	$ua    = substr( (string) ( $_SERVER['HTTP_USER_AGENT'] ?? '' ), 0, 255 );
 	$relay = ! empty( $_SERVER['HTTP_X_CBM_RELAY'] ); // came through another site's relay (cbm_track_map)
 	if ( $relay && 'CBM-relay' === $ua ) $ua = '';
-	$ip = cbm_req_ip(); $cc = cbm_req_country();
+	$ip = cbm_req_ip(); $cc = cbm_req_country(); $rl = null;
 	if ( $relay ) { // the relay tells us the reader's IP and country, signed with the shared key
 		$rip = (string) ( $_SERVER['HTTP_X_CBM_IP'] ?? '' ); $rcc = (string) ( $_SERVER['HTTP_X_CBM_COUNTRY'] ?? '' );
 		$ok  = hash_equals( hash_hmac( 'sha256', $rip . '|' . $rcc . '|' . $m[2], cbm_relay_key() ), (string) ( $_SERVER['HTTP_X_CBM_SIG'] ?? '' ) );
 		$ip  = $ok && filter_var( $rip, FILTER_VALIDATE_IP ) ? $rip : '';
 		$cc  = $ok && preg_match( '/^[A-Z]{2}$/', $rcc ) && 'XX' !== $rcc ? $rcc : '';
+		$cl  = function ( $k, $n ) { return substr( trim( preg_replace( '/[\x00-\x1f<>]/', '', wp_check_invalid_utf8( (string) ( $_SERVER[ $k ] ?? '' ) ) ) ), 0, $n ); };
+		$rl  = array( $ip, $cl( 'HTTP_X_CBM_LANG', 60 ), $cl( 'HTTP_X_CBM_REF', 255 ) ); // 2026-12-15: the reader's language and where the click came from (where.php)
 	}
 	$own = cbm_own_view();
 	header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
@@ -188,7 +191,7 @@ function cbm_track() {
 	}
 	if ( ! $msg || $own ) exit;
 	if ( function_exists( 'fastcgi_finish_request' ) ) { fastcgi_finish_request(); $host = cbm_rdns( $ip ); } else $host = '';
-	cbm_log( $msg, $type, $i, $url, $ua, $ip, $cc, $host );
+	cbm_log( $msg, $type, $i, $url, $ua, $ip, $cc, $host, function_exists( 'cbm_where_now' ) ? cbm_where_now( $ip, $cc, $rl ) : array() );
 	exit;
 }
 function cbm_rdns( $ip ) {
@@ -282,13 +285,20 @@ function cbm_judge( $ev ) {
 }
 
 /** Record one open/click, judge it, and update the numbers. */
-function cbm_log( $msg, $type, $i, $url, $ua, $ip = '', $cc = '', $host = '' ) {
+function cbm_log( $msg, $type, $i, $url, $ua, $ip = '', $cc = '', $host = '', $w = array() ) {
 	global $wpdb;
 	$t   = cbm_t();
 	$now = current_time( 'mysql', true );
 	// Mail apps often load the picture several times in a row: one open per minute from the same place is enough.
 	if ( 'open' === $type && (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t['e']} WHERE msg_id = %d AND type = 'open' AND ua = %s AND ip = %s AND created_at > %s", $msg->id, $ua, $ip, gmdate( 'Y-m-d H:i:s', time() - 60 ) ) ) ) return;
-	$wpdb->insert( $t['e'], array( 'msg_id' => $msg->id, 'type' => $type, 'link_index' => $i, 'url' => $url, 'client' => cbm_client( $ua ), 'ua' => $ua, 'ip' => $ip, 'country' => $cc, 'host' => $host, 'auto' => 0, 'verdict' => '', 'created_at' => $now ) );
+	$row = array( 'msg_id' => $msg->id, 'type' => $type, 'link_index' => $i, 'url' => $url, 'client' => cbm_client( $ua ), 'ua' => $ua, 'ip' => $ip, 'country' => $cc, 'host' => $host, 'auto' => 0, 'verdict' => '', 'created_at' => $now );
+	if ( $w ) { // 2026-12-15: city, zip, time zone, provider, language (where.php)
+		foreach ( array( 'city', 'region', 'postal', 'tz', 'isp', 'lang', 'ref' ) as $k ) $row[ $k ] = (string) ( $w[ $k ] ?? '' );
+		$row['asn'] = (int) ( $w['asn'] ?? 0 );
+		if ( isset( $w['lat'], $w['lon'] ) ) { $row['lat'] = $w['lat']; $row['lon'] = $w['lon']; }
+		if ( '' === $row['country'] && ! empty( $w['country'] ) ) $row['country'] = $w['country'];
+	}
+	$wpdb->insert( $t['e'], $row );
 	$id = (int) $wpdb->insert_id;
 	cbm_judge_one( $id );
 	// 2026-12-09: phone notifications — only for live activity judged to be a real person (never when old events are re-judged)

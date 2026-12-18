@@ -222,7 +222,7 @@ function cbm_fu_tick() {
 		if ( is_wp_error( $r ) ) continue;
 		unset( $f[ $k ] ); $changed = true;
 		delete_transient( 'cbm_gunread' );
-		if ( function_exists( 'cbm_push_notify' ) ) cbm_push_notify( 'mail', 'No reply yet' . ( $x['to'] ? ': ' . $x['to'] : '' ), $x['subject'] ? $x['subject'] : '(no subject)', '/mail#t/' . rawurlencode( $x['acct'] ) . '/' . $x['id'], 'f' . $x['id'] );
+		if ( function_exists( 'cbm_push_notify' ) ) cbm_push_notify( 'mail', 'No reply yet' . ( $x['to'] ? ': ' . $x['to'] : '' ), $x['subject'] ? $x['subject'] : '(no subject)', cbm_app_rel( '#t/' ) . rawurlencode( $x['acct'] ) . '/' . $x['id'], 'f' . $x['id'] );
 	}
 	if ( $changed ) update_option( 'cbm_followups', $f, false );
 }

@@ -95,6 +95,100 @@ add_action( 'admin_post_cbm_gpt', function () {
 	exit;
 } );
 
+// Own address for the app (apphost.php) and the location lookup (where.php)
+add_action( 'admin_post_cbm_apphost', function () {
+	if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+	check_admin_referer( 'cbm_apphost' );
+	$in   = wp_unslash( $_POST );
+	$do   = (string) ( $in['do'] ?? '' );
+	$back = function ( $m ) { wp_safe_redirect( admin_url( 'options-general.php?page=cbm-setup&msg=' . $m . ( 0 === strpos( $m, 'geo' ) ? '#location' : '#own-address' ) ) ); exit; };
+	if ( 'off' === $do ) { update_option( 'cbm_app_live', '', false ); $back( 'hostoff' ); }
+	if ( 'geo' === $do ) { cbm_geo_set( ! empty( $in['geo_on'] ) ); if ( ! empty( $in['geo_on'] ) ) wp_schedule_single_event( time() + 5, 'cbm_geo_first' ); $back( 'geosaved' ); }
+	if ( defined( 'CBM_APP_HOST_FIXED' ) ) $host = cbm_app_host();
+	else {
+		$typed = trim( (string) ( $in['app_host'] ?? '' ) );
+		$host  = cbm_host_clean( $typed );
+		if ( '' !== $typed && '' === $host ) $back( 'hostbad' );
+		if ( $host !== (string) get_option( 'cbm_app_host', '' ) ) { update_option( 'cbm_app_host', $host, false ); update_option( 'cbm_app_live', '', false ); } // a new address must be checked again
+		if ( 'on' !== $do || '' === $host ) $back( '' === $host ? 'hostcleared' : 'hostsaved' );
+	}
+	if ( '' === $host ) $back( 'hostbad' );
+	// switching on: the browser's signed answer from the address, or the server's own check
+	$t  = (int) ( $in['chk_t'] ?? 0 );
+	$ok = $t && abs( time() - $t ) < 15 * MINUTE_IN_SECONDS && hash_equals( cbm_hostcheck_sig( $host, $t ), (string) ( $in['chk_sig'] ?? '' ) );
+	if ( ! $ok ) { $r = cbm_hostcheck_server( $host ); $ok = true === $r; if ( ! $ok ) set_transient( 'cbm_hostfail_' . get_current_user_id(), (string) $r, 10 * MINUTE_IN_SECONDS ); }
+	if ( ! $ok ) $back( 'hostfail' );
+	update_option( 'cbm_app_live', '1', false );
+	$back( 'hoston' );
+} );
+
+/** Settings → Chabad Mail: Own address + Location sections. */
+function cbm_setup_apphost_section() {
+	$host  = cbm_app_host();
+	$live  = cbm_app_live();
+	$fixed = defined( 'CBM_APP_HOST_FIXED' );
+	$home  = preg_replace( '/^www\./', '', (string) parse_url( home_url(), PHP_URL_HOST ) );
+	$old   = preg_replace( '#^https?://#', '', home_url( '/mail' ) );
+	$msg   = sanitize_key( $_GET['msg'] ?? '' );
+	$fail  = get_transient( 'cbm_hostfail_' . get_current_user_id() );
+	$notes = array( 'hostbad' => array( 'error', 'That isn’t an address Chabad Mail can use. Type something like mail.' . $home . ' (not the website’s own address).' ),
+		'hostsaved' => array( 'success', 'Address saved. Now press Check, and then Use this address.' ), 'hostcleared' => array( 'success', 'The own address is removed. Chabad Mail is at ' . $old . '.' ),
+		'hoston' => array( 'success', 'Chabad Mail now opens at https://' . $host . '. ' . $old . ' and wp-admin → Mail send everyone there, still signed in.' ),
+		'hostoff' => array( 'success', 'Chabad Mail is back at ' . $old . '.' ),
+		'hostfail' => array( 'error', 'Not switched on: https://' . $host . ' did not answer as this site' . ( $fail ? ' (' . $fail . ')' : '' ) . '. Check the steps above, then press Check again.' ) );
+	if ( 'hostfail' === $msg ) delete_transient( 'cbm_hostfail_' . get_current_user_id() );
+	?>
+	<h2 id="own-address">Own address for the app (optional)</h2>
+	<?php if ( isset( $notes[ $msg ] ) ) echo '<div class="notice notice-' . $notes[ $msg ][0] . ' inline"><p>' . esc_html( $notes[ $msg ][1] ) . '</p></div>'; ?>
+	<p>Chabad Mail can have its own address, like <strong>mail.<?php echo esc_html( $home ); ?></strong>, instead of <?php echo esc_html( $old ); ?>. The phone app, notifications and the tracking links of new emails then use it. Links in emails you already sent keep working.</p>
+	<?php if ( $live ) : ?>
+		<p><strong style="color:#1e7a3c">✓ On.</strong> Chabad Mail is at <a href="<?php echo esc_url( 'https://' . $host . '/' ); ?>" target="_blank" rel="noopener">https://<?php echo esc_html( $host ); ?></a>. <?php echo esc_html( $old ); ?> sends people there, still signed in. If the phone app was installed from the old address, install it again from the new one.</p>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><?php wp_nonce_field( 'cbm_apphost' ); ?><input type="hidden" name="action" value="cbm_apphost"><input type="hidden" name="do" value="off">
+		<?php submit_button( 'Switch back to ' . $old, 'secondary', 'submit', false ); ?></form>
+	<?php else : ?>
+		<ol>
+			<li><strong>Make the address in your hosting panel</strong> and point it to the <strong>same folder</strong> as this website:<br><code><?php echo esc_html( untrailingslashit( ABSPATH ) ); ?></code><br>
+				<span style="color:#6b5f62">Plesk: Websites &amp; Domains → Add Subdomain → Document root = that folder. cPanel: Domains → Create A New Domain → Document root = that folder. Other hosts: ask support to “add mail.<?php echo esc_html( $home ); ?> as an alias of the WordPress site”.</span></li>
+			<li><strong>Turn on HTTPS</strong> for it (a free Let’s Encrypt certificate, usually one click in the panel). If your domain’s DNS is managed elsewhere (Cloudflare, your registrar), add a record for <code>mail</code> there too, the same as your website’s.</li>
+			<li><strong>Type the address below, press Check</strong>, then <strong>Use this address</strong>. A new address can take up to an hour to start working.</li>
+		</ol>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" id="cbm-host-form"><?php wp_nonce_field( 'cbm_apphost' ); ?><input type="hidden" name="action" value="cbm_apphost">
+		<input type="hidden" name="chk_t" value=""><input type="hidden" name="chk_sig" value="">
+		<p><label for="app_host"><strong>Address</strong></label><br>
+		<input type="text" id="app_host" name="app_host" class="regular-text code" value="<?php echo esc_attr( $host ); ?>" placeholder="mail.<?php echo esc_attr( $home ); ?>" autocomplete="off" spellcheck="false"<?php echo $fixed ? ' readonly' : ''; ?>>
+		<button type="button" class="button" id="cbm-host-check">Check</button> <span id="cbm-host-res" style="margin-left:6px"></span></p>
+		<p><button type="submit" class="button button-primary" name="do" value="on" id="cbm-host-on" disabled>Use this address</button> <?php if ( ! $fixed ) : ?><button type="submit" class="button" name="do" value="save">Save without switching on</button><?php endif; ?></p>
+		</form>
+		<script>(function () {
+			var f = document.getElementById('cbm-host-form'), inp = f.app_host, res = document.getElementById('cbm-host-res'), on = document.getElementById('cbm-host-on');
+			var clean = function (v) { return String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[\/?#].*$/, '').replace(/:\d+$/, ''); };
+			var say = function (c, t) { res.style.color = c; res.textContent = t; };
+			inp.addEventListener('input', function () { on.disabled = true; f.chk_t.value = f.chk_sig.value = ''; res.textContent = ''; });
+			document.getElementById('cbm-host-check').addEventListener('click', function () {
+				var h = clean(inp.value); if (!h) { say('#b3261e', 'Type the address first.'); return; }
+				inp.value = h; say('#6b5f62', 'Checking https://' + h + ' …');
+				fetch('https://' + h + '/wp-json/cbmail/v1/hostcheck?_=' + Date.now(), { credentials: 'omit', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+					if (!d || d.app !== 'chabad-mail' || !d.sig) throw new Error('it answered, but not as Chabad Mail');
+					if (d.host !== h) throw new Error('it answered as ' + d.host);
+					f.chk_t.value = d.t; f.chk_sig.value = d.sig; on.disabled = false;
+					say('#1e7a3c', '✓ Works: https://' + h + ' reaches this site. Press “Use this address”.');
+				}).catch(function (e) {
+					on.disabled = false; // the server tries once more when the button is pressed
+					say('#b3261e', '✗ https://' + h + ' could not be reached from this browser (' + e.message + '). Check the steps above; a new address can take up to an hour. You can still press “Use this address”: the server checks once more.');
+				});
+			});
+		})();</script>
+	<?php endif; ?>
+
+	<h2 id="location">Location of opens and clicks</h2>
+	<?php if ( 'geosaved' === $msg ) echo '<div class="notice notice-success inline"><p>Saved.</p></div>'; ?>
+	<p>Each open and click shows the city, internet provider and device it came from when the address belongs to the reader. A click always does. Opens in Gmail, Yahoo and Apple Mail show only the mail company’s server, so for those the person’s last known place is shown instead. The lookup runs on your own server with two free databases from <a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a> (about 135 MB, refreshed monthly). Nothing about your readers is sent anywhere.</p>
+	<?php if ( cbm_geo_on() ) echo '<p>' . ( is_file( cbm_geo_file() ) ? '<strong style="color:#1e7a3c">✓ Ready.</strong> City database from ' . esc_html( wp_date( 'F Y', filemtime( cbm_geo_file() ) ) ) . ( cbm_asn_source() ? ', provider lookup ready.' : ', provider database not downloaded yet.' ) : '<strong>Downloading…</strong> The databases download in the background within a few minutes (this needs WP-Cron). Until then only the country is shown.' ) . '</p>'; ?>
+	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><?php wp_nonce_field( 'cbm_apphost' ); ?><input type="hidden" name="action" value="cbm_apphost"><input type="hidden" name="do" value="geo">
+	<p><label><input type="checkbox" name="geo_on" value="1"<?php checked( cbm_geo_on() ); ?>> Show the location of opens and clicks</label> &nbsp; <?php submit_button( 'Save', 'secondary', 'submit', false ); ?></p></form>
+	<?php
+}
+
 function cbm_setup_checks() {
 	$c = array();
 	$c[] = array( function_exists( 'civicrm_initialize' ) || class_exists( 'CRM_Core_Config' ) || is_plugin_active_safe( 'civicrm/civicrm.php' ), 'CiviCRM is installed on this WordPress site', 'Chabad Mail reads and writes your contacts in CiviCRM. Install CiviCRM for WordPress first.' );
@@ -125,7 +219,7 @@ function cbm_setup_page() {
 		'outmissing' => array( 'error', 'Enter the username and password. Nothing was changed.' ), 'outregion' => array( 'error', 'Enter the Amazon SES region, for example us-east-1. Nothing was changed.' ),
 		'outnociv' => array( 'error', 'CiviCRM is not available, so nothing was changed.' ), 'outcrypt' => array( 'error', 'CiviCRM could not encrypt the password. Nothing was changed.' ) );
 	if ( isset( $outmsg[ $msg ] ) ) echo '<div class="notice notice-' . $outmsg[ $msg ][0] . '"><p>' . esc_html( $outmsg[ $msg ][1] ) . '</p></div>'; ?>
-	<p><a class="button button-primary" href="<?php echo esc_url( home_url( '/mail' ) ); ?>">Open Chabad Mail</a> &nbsp; <a class="button" href="<?php echo esc_url( home_url( '/mail#accounts' ) ); ?>">Connect Gmail accounts</a></p>
+	<p><a class="button button-primary" href="<?php echo esc_url( home_url( '/mail' ) ); ?>">Open Chabad Mail</a><?php if ( cbm_app_live() ) echo ' <span style="color:#6b5f62">(at ' . esc_html( cbm_app_host() ) . ')</span>'; ?> &nbsp; <a class="button" href="<?php echo esc_url( home_url( '/mail#accounts' ) ); ?>">Connect Gmail accounts</a></p>
 
 	<h2>Checklist</h2>
 	<table class="widefat striped" style="max-width:860px"><tbody>
@@ -146,7 +240,7 @@ function cbm_setup_page() {
 	<tr><th scope="row"><label for="g_secret">Client secret</label></th><td><input type="password" id="g_secret" name="g_secret" class="regular-text code" value="" placeholder="<?php echo ! empty( $g['secret'] ) ? 'Saved (leave empty to keep it)' : 'GOCSPX-…'; ?>" autocomplete="off"><p class="description">Stored encrypted.</p></td></tr>
 	</table>
 
-	<h2>Signing in at <?php echo esc_html( preg_replace( '#^https?://#', '', home_url( '/mail' ) ) ); ?></h2>
+	<h2>Signing in at <?php echo esc_html( preg_replace( '#^https?://|/$#', '', cbm_app_url() ) ); ?></h2>
 	<p>Anyone who is an administrator on this WordPress site signs in with their <strong>normal WordPress username and password</strong>. You don’t need anything else.</p>
 	<p>Optional: a shared team login for staff who don’t have a WordPress account. They can read and send from every connected inbox.</p>
 	<table class="form-table" role="presentation">
@@ -161,6 +255,8 @@ function cbm_setup_page() {
 	</table>
 	<?php submit_button( 'Save' ); ?>
 	</form>
+
+	<?php cbm_setup_apphost_section(); ?>
 
 	<h2 id="outgoing">Outgoing mail</h2>
 	<?php

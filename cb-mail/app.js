@@ -11,6 +11,7 @@
 		sig: 'M14.06 9.02l.92.92L5.92 19H5v-.92l9.06-9.06M17.66 3c-.25 0-.51.1-.7.29l-1.83 1.83 3.75 3.75 1.83-1.83a.996.996 0 0 0 0-1.41l-2.34-2.34c-.2-.2-.45-.29-.71-.29zm-3.6 3.19L3 17.25V21h3.75L17.81 9.94l-3.75-3.75z',
 		send: 'M2.01 21L23 12 2.01 3 2 10l15 2-15 2z',
 		search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+		pin: 'M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z',
 		eye: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z',
 		clock: 'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
 		link: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
@@ -62,6 +63,7 @@
 	function $(s, r) { return (r || document).querySelector(s); }
 	function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
 
+	var BASE = C.base == null ? '/mail' : C.base; // '' on the app's own address (like mail.yourdomain.org), '/mail' on the website
 	function api(path, opt) {
 		opt = opt || {};
 		var h = {};
@@ -69,6 +71,7 @@
 		if (C.token) h['X-CBM-Token'] = C.token;  // password sign-in at /mail
 		var o = { credentials: 'same-origin', method: opt.method || 'GET', headers: Object.assign(h, opt.headers || {}) };
 		if (opt.body) o.body = opt.body;
+		if (opt.signal) o.signal = opt.signal;
 		var sep = C.root.indexOf('?') > -1 ? '&' : '?';
 		var url = C.root + path.replace('?', sep);
 		return fetch(url, o).catch(function (e) { if (navigator.onLine === false) throw new Error('No internet connection. Check your connection, then press Refresh.'); throw e; }).then(function (r) {
@@ -255,6 +258,45 @@
 		if (r.delivery === 'delivered') return '<span class="cbm-chip">' + ic('check') + 'Delivered, not opened yet</span>';
 		return '<span class="cbm-chip">' + ic('check') + 'Sent, not opened yet</span>';
 	}
+	// 2026-12-15 (user: "make it show location and ip address and anything else you can for person opening email"): where.php
+	var WK = { gmail: 'Location hidden by Gmail', yahoo: 'Location hidden by Yahoo Mail', scan: 'Security scanner', cloud: 'Data center, not a home or office' };
+	function ccName(c) { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(c) || c; } catch (x) { return c; } }
+	function langNames(l) {
+		var out = [];
+		String(l || '').split(',').forEach(function (p) { var c = p.split(';')[0].trim(), n = c; if (!c || c === '*') return; try { n = new Intl.DisplayNames(['en'], { type: 'language' }).of(c) || c; } catch (x) {} if (out.indexOf(n) < 0) out.push(n); });
+		return out.slice(0, 4).join(', ');
+	}
+	function placeFull(w) { var p = [w.city, w.region].filter(Boolean).join(', '); if (w.postal) p += ' ' + w.postal; if (w.cc) p += (p ? ', ' : '') + ccName(w.cc); return p; }
+	/** Their newest open/click from their own connection, on any email: shown when this one's address is not theirs. */
+	function lastSeen(l) { return '<span class="ls">last seen ' + (l.kind === 'mobile' ? 'near ' : 'in ') + '<b>' + esc(l.place) + '</b> on ' + esc(dt(l.at).toLocaleDateString([], { month: 'short', day: 'numeric' })) + ' <small>(from ' + (l.type === 'click' ? 'a click' : 'an open') + ')</small></span>'; }
+	/** One line under an open/click: place · IP · provider · device. */
+	function whereLine(e) {
+		var w = e.where; if (!w || !e.ip) return '';
+		var own = w.kind === 'real' || w.kind === 'mobile' || w.kind === 'apple';
+		var place = w.kind === 'apple' ? 'Hidden by Apple' + (w.place ? ', region of ' + w.place : '') : own ? (w.place ? (w.kind === 'real' ? '' : 'near ') + w.place : '') : (WK[w.kind] || '');
+		var dev = [w.dev, w.os, w.app].filter(Boolean).join(', ');
+		var bits = [place ? '<b>' + esc(place) + '</b>' : '', w.last ? lastSeen(w.last) : '', esc(e.ip), esc(w.isp), esc(dev)].filter(Boolean);
+		return '<div class="cbm-wh ' + (own && w.kind !== 'apple' ? 'own' : 'not') + '" title="' + esc(w.note) + '">' + ic('pin') + '<span>' + bits.join(' · ') + '</span></div>';
+	}
+	/** The same and more, as rows in Details. */
+	function whereRows(e) {
+		var w = e.where;
+		if (!w || !e.ip) return '<dt>IP address</dt><dd><small>not recorded for older activity</small></dd>';
+		var own = w.kind === 'real' || w.kind === 'mobile' || w.kind === 'apple', pf = placeFull(w), h = '';
+		var map = w.lat != null && w.lon != null ? ' <a href="https://www.google.com/maps?q=' + w.lat + ',' + w.lon + '&z=11" target="_blank" rel="noopener noreferrer">map</a>' : '';
+		h += '<dt>' + (own ? 'Location' : 'Server location') + '</dt><dd>' + (pf ? esc((w.kind === 'apple' ? 'Region of ' : w.kind === 'mobile' ? 'Near ' : '') + pf) + map : '<small>unknown</small>') + '</dd>';
+		if (w.last) h += '<dt>Last known place</dt><dd>' + esc(w.last.place) + ' <small>(' + (w.last.kind === 'mobile' ? 'roughly; phone network; ' : '') + 'from ' + (w.last.type === 'click' ? 'a click' : 'an open') + ' on ' + esc(fmt(w.last.at, 1)) + ', not from this one)</small></dd>';
+		h += '<dt>Whose address</dt><dd>' + esc(w.note) + '</dd>';
+		if (w.tz) { var lt = ''; try { lt = dt(e.at).toLocaleString([], { timeZone: w.tz, weekday: 'short', hour: 'numeric', minute: '2-digit' }); } catch (x) {} h += '<dt>Time zone</dt><dd>' + esc(w.tz.replace(/_/g, ' ')) + (lt ? ' <small>(' + esc(lt) + ' their time)</small>' : '') + '</dd>'; }
+		h += '<dt>IP address</dt><dd>' + esc(e.ip) + '</dd>';
+		if (w.isp) h += '<dt>Provider</dt><dd>' + esc(w.isp) + (w.asn ? ' <small>(AS' + w.asn + ')</small>' : '') + '</dd>';
+		if (e.host) h += '<dt>Network</dt><dd>' + esc(e.host) + '</dd>';
+		if (w.dev || w.os) h += '<dt>Device</dt><dd>' + esc([w.dev, w.os].filter(Boolean).join(', ')) + '</dd>';
+		if (w.app) h += '<dt>App</dt><dd>' + esc(w.app) + '</dd>';
+		if (w.lang && langNames(w.lang)) h += '<dt>Language</dt><dd>' + esc(langNames(w.lang)) + '</dd>';
+		if (w.ref) h += '<dt>Came from</dt><dd>' + esc(w.ref) + '</dd>';
+		return h;
+	}
 	function trackHtml(m) {
 		var g = m.group, multi = m.recipients.length > 1 && !g, who = {};
 		var wem = {}; m.recipients.forEach(function (r) { who[r.id] = r.name || r.email; wem[r.id] = r.email; });
@@ -281,16 +323,15 @@
 				'<dt>Why</dt><dd>' + esc(e.reason || (e.auto ? 'Automatic check (older rule)' : '—')) + '</dd>' +
 				'<dt>Exact time</dt><dd>' + esc(exact) + ' <small>(' + esc(ago(e.sec)) + ' after sending)</small></dd>' +
 				(e.type === 'click' ? '<dt>Link</dt><dd>Link ' + (e.link == null ? '?' : e.link) + ': ' + esc(e.url || '') + '</dd>' : '') +
-				'<dt>IP address</dt><dd>' + (e.ip ? esc(e.ip) + (e.country ? ' · ' + esc(e.country) : '') : '<small>not recorded for older activity</small>') + '</dd>' +
-				(e.host ? '<dt>Network</dt><dd>' + esc(e.host) + '</dd>' : '') +
-				'<dt>Browser</dt><dd>' + esc(e.ua || '(none given)') + '</dd></dl></details>' : '';
-			return '<li class="' + (e.verdict === 'auto' ? 'auto' : e.verdict === 'unsure' ? 'unsure' : '') + '"><time>' + esc(fmt(e.at, 1)) + '</time><span>' + what + lab + det + '</span></li>';
+				whereRows(e) +
+				'<dt>Browser text</dt><dd>' + esc(e.ua || '(none given)') + '</dd></dl></details>' : '';
+			return '<li class="' + (e.verdict === 'auto' ? 'auto' : e.verdict === 'unsure' ? 'unsure' : '') + '"><time>' + esc(fmt(e.at, 1)) + '</time><span>' + what + lab + whereLine(e) + det + '</span></li>';
 		}).join('');
 		tl += '<li><time>' + esc(fmt(m.date, 1)) + '</time><span>Sent' + (m.sent_by ? ' by ' + esc(m.sent_by) : '') + (m.via === 'gmail' ? ' from Gmail' : ' through ' + OUT()) + '</span></li>';
 		var sum = g ? (g.opens ? 'Opened ' + g.opens + '×' : 'Not opened yet') + (g.clicks ? ' · ' + g.clicks + ' click' + (g.clicks > 1 ? 's' : '') : '') + (g.uclicks ? ' · ' + g.uclicks + ' uncertain' : '') + '. Sent as one email, so opens and clicks count for everyone together' : (multi ? opened + ' of ' + m.recipients.length + ' opened' : '');
 		return '<section class="cbm-track"><h3>' + ic('eye') + 'Tracking <span>' + esc(sum) + '</span></h3>' +
 			'<table><thead><tr><th>Recipient</th><th>Status</th><th>Opens</th><th>Clicks</th><th>Last activity</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-			'<h3 style="border-top:1px solid var(--line)">Activity <span>Only “Likely person” counts. “Uncertain” may be the person or a security scanner. “Automated” is a scanner or mail filter. Opens are approximate, since some mail apps load pictures on their own and others block them. Your own views aren’t counted.</span></h3>' +
+			'<h3 style="border-top:1px solid var(--line)">Activity <span>Only “Likely person” counts. “Uncertain” may be the person or a security scanner. “Automated” is a scanner or mail filter. Opens are approximate, since some mail apps load pictures on their own and others block them. Your own views aren’t counted. The place comes from the internet address: a click shows the reader’s own; an open in Gmail or Yahoo shows only the mail company’s server. City data: <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a>.</span></h3>' +
 			'<ul class="cbm-tl">' + tl + '</ul></section>';
 	}
 	function recipLine(rs, sep) {
@@ -377,7 +418,7 @@
 		KINDS.forEach(function (k) { var row = $('.cbm-f[data-k="' + k + '"]', el); CW.f[k] = { k: k, row: row, list: [], box: $('.cbm-to', row), input: $('.cbm-to input', row) }; });
 		var d = draft || pre || {};
 		CW.reply = d.reply || null;
-		CW.draftId = d.draftId || null;
+		CW.draftId = d.draftId || null; CW.draftNew = !d.draftId; // 2026-12-11: Discard removes a draft only if this window made it
 		CW.draftVer = d.ver || '';   // the saved version this editor started from (server refuses to overwrite a newer one)
 		var from = d.from || S.boot.default_from || S.boot.last_from; // Settings → Default From (blank = the address used last)
 		if (from) for (var fi = 0; fi < S.boot.from.length; fi++) if (emailOf(S.boot.from[fi]) === emailOf(from)) { CW.sel.value = S.boot.from[fi]; break; }
@@ -392,7 +433,7 @@
 		$('.cbm-tag', CW.el).value = d.tag || '';
 		$('.cbm-tag', CW.el).addEventListener('change', function () { saveDraft(); });
 		saveUpdate();
-		if (pre && pre.files) pre.files.forEach(function (f) { CW.files.push(f); });
+		if (pre && pre.files) pre.files.forEach(function (f) { CW.files.push(f); if (!f.srv && f instanceof Blob) checkFile(f); });
 		if (CW.files.length) drawFiles();
 		wireCompose();
 		(CW.f.to.list.length ? (CW.subj.value ? CW.ed : CW.subj) : CW.f.to.input).focus();
@@ -410,7 +451,41 @@
 	var draftBusy = false, draftDirty = false;
 	// 2026-12-08 (user): no autosave. Changes only mark the message as unsaved; the Save button saves it, X closes without saving.
 	function saveDraft() { if (!CW) return; CW.dirty = true; if (!CW.conflict) setSaved(CW, 'Not saved'); }
-	function askClose() { if (!CW) return; if (CW.dirty && hasContent() && !confirm('Close without saving? Your changes will be lost.')) return; closeCW(true); }
+	// 2026-12-11 (user: "closing without sending a draft should ask save or cancel")
+	function askClose() {
+		if (!CW) return;
+		if (!hasContent()) { closeCW(true); return; }
+		if ($('.cbm-closeask')) return;
+		var cw = CW, d = document.createElement('div'); d.className = 'cbm-dlg cbm-closeask';
+		d.innerHTML = '<div role="dialog" aria-label="Save this email?"><h2>' + ic('drafts') + 'Save this email?</h2>' +
+			'<p>It hasn’t been sent. Save it to Drafts to finish later, or discard it.</p>' +
+			'<div class="row"><button type="button" class="cbm-btn2" data-c="discard">Discard</button><button type="button" class="cbm-btn2" data-c="cancel">Cancel</button>' +
+			'<button type="button" class="cbm-send" data-c="save">Save draft</button></div></div>';
+		var done = function () { d.remove(); document.removeEventListener('keydown', esc1, true); };
+		var esc1 = function (e) { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done(); } };
+		document.addEventListener('keydown', esc1, true);
+		d.addEventListener('click', function (e) {
+			var b = e.target.closest('[data-c]');
+			if (e.target === d || (b && b.dataset.c === 'cancel')) { done(); return; }
+			if (!b) return;
+			done();
+			if (b.dataset.c === 'save') {
+				clearTimeout(draftT);
+				if (!cw.dirty && cw.draftId) toast('Saved to Drafts.');
+				else { toast('Saving to Drafts…'); draftSave(cw, function () { toast('Saved to Drafts.', 'Open Drafts', function () { S.box = 'drafts'; location.hash = ''; loadList(); }); }); }
+				clearTimeout(acT); cw.el.remove(); if (CW === cw) CW = null;
+				return;
+			}
+			// discard: a draft this window autosaved goes away; a draft opened from Drafts keeps its last saved version
+			cw.discarded = true;
+			if (cw.draftNew && cw.draftId) api('drafts/' + cw.draftId, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }).then(function () { S.draftCount = Math.max(0, (S.draftCount || 1) - 1); renderBoxes(); if (S.box === 'drafts' && !S.view) loadList(true); }).catch(function () {});
+			store(DRAFT, null);
+			closeCW(true);
+			toast('Discarded.');
+		});
+		app.appendChild(d);
+		$('[data-c="save"]', d).focus();
+	}
 	function setSaved(cw, t) { var e = cw && cw.el.querySelector('.cbm-saved'); if (e) e.textContent = t; }
 	function draftSave(cw, cb) {
 		cw = cw || CW;
@@ -643,22 +718,59 @@
 			}
 			saveDraft();
 		});
-		CW.file.addEventListener('change', function () {
-			var total = CW.files.reduce(function (s, f) { return s + f.size; }, 0);
-			Array.prototype.forEach.call(CW.file.files, function (f) {
-				if (total + f.size > 20 * 1048576) { toast('“' + f.name + '” was not added: attachments can be up to 20 MB in total.'); return; }
-				total += f.size; CW.files.push(f);
+		CW.file.addEventListener('change', function () { addFiles(CW.file.files); CW.file.value = ''; });
+		// 2026-12-15 (user: "add that i can drop an attachment into a compose"): while a compose window is open, files dragged
+		// from the computer and dropped anywhere on the page are attached to it (the window shows "Drop files to attach").
+		if (!window.cbmDropOn) {
+			window.cbmDropOn = 1;
+			var hasF = function (e) { var t = e.dataTransfer && e.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t, 'Files') > -1; };
+			var depth = 0, off = function () { depth = 0; if (CW) CW.el.classList.remove('drop'); };
+			document.addEventListener('dragenter', function (e) { if (!CW || !hasF(e)) return; e.preventDefault(); depth++; CW.el.classList.add('drop'); });
+			document.addEventListener('dragover', function (e) { if (!CW || !hasF(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+			document.addEventListener('dragleave', function (e) { if (!CW || !hasF(e)) return; if (--depth <= 0) off(); });
+			document.addEventListener('drop', function (e) {
+				if (!CW || !hasF(e)) return;
+				e.preventDefault(); off();
+				if (e.dataTransfer.files && e.dataTransfer.files.length) { CW.el.classList.remove('min'); addFiles(e.dataTransfer.files); }
 			});
-			CW.file.value = ''; drawFiles(); saveDraft();
-		});
+		}
 		el.addEventListener('keydown', function (e) {
 			if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); send(); }
 			if (e.key === 'Escape' && !CW.ac) askClose();
 		});
 		CW.send.addEventListener('click', function () { send(); });
 	}
+	// 2026-12-11 (user: "show the image or 'attached' so I know it attached properly"): read each new file right away.
+	// Safari can hand over a file it cannot actually read (still in iCloud, moved since) — the send then fails before it
+	// reaches the server. Now that shows on the file itself, before Send. Images get a small preview.
+	/** Add picked or dropped files to the open compose window (20 MB in total). */
+	function addFiles(list) {
+		if (!CW) return;
+		var total = CW.files.reduce(function (s, f) { return s + f.size; }, 0);
+		Array.prototype.slice.call(list).forEach(function (f) {
+			if (!f.size && !f.type) { toast('“' + f.name + '” was not added: folders and empty files can’t be attached.'); return; }
+			if (total + f.size > 20 * 1048576) { toast('“' + f.name + '” was not added: attachments can be up to 20 MB in total.'); return; }
+			total += f.size; CW.files.push(f); checkFile(f);
+		});
+		drawFiles(); saveDraft();
+	}
+	function checkFile(f) {
+		f._ok = null;
+		var rd = f.arrayBuffer ? f.arrayBuffer() : new Response(f).arrayBuffer();
+		rd.then(function (b) {
+			f._ok = b.byteLength === f.size;
+			if (f._ok && /^image\//.test(f.type || '')) { try { f._thumb = URL.createObjectURL(f); } catch (e) {} }
+			if (CW && CW.files.indexOf(f) > -1) drawFiles();
+		}).catch(function () { f._ok = false; if (CW && CW.files.indexOf(f) > -1) drawFiles(); });
+	}
+	function fileState(f) {
+		if (f.srv || f._ok === true) return '<em class="ok">✓ Attached</em>';
+		if (f._ok === false) return '<em class="bad">✗ Couldn’t read this file. Remove it and attach it again (save it to Downloads or Desktop first).</em>';
+		if (f._ok === null) return '<em>Checking…</em>';
+		return '';
+	}
 	function drawFiles() {
-		CW.atts.innerHTML = CW.files.map(function (f, i) { return '<span>' + esc(f.name) + ' <small>(' + size(f.size) + ')</small><button type="button" data-i="' + i + '" aria-label="Remove attachment">×</button></span>'; }).join('');
+		CW.atts.innerHTML = CW.files.map(function (f, i) { return '<span class="' + (f._ok === false ? 'bad' : '') + '">' + (f._thumb ? '<img src="' + esc(f._thumb) + '" alt="">' : '') + esc(f.name) + ' <small>(' + size(f.size) + ')</small> ' + fileState(f) + '<button type="button" data-i="' + i + '" aria-label="Remove attachment">×</button></span>'; }).join('');
 		CW.atts.querySelectorAll('button').forEach(function (b) { b.onclick = function () { CW.files.splice(+b.dataset.i, 1); drawFiles(); saveDraft(); }; });
 	}
 
@@ -675,6 +787,9 @@
 		if (all.length > (sepOn ? 300 : 50)) { alert(sepOn ? 'Up to 300 people per message. For larger lists, use a CiviMail mailing.' : 'Up to 50 people in one shared email. Tick “Send separately” for up to 300, or use a CiviMail mailing.'); return; }
 		var bad = all.filter(function (r) { return r.bad; });
 		if (bad.length) { alert('The address “' + bad[0].email + '” is not valid. Fix it or remove it.'); return; }
+		var badF = CW.files.filter(function (f) { return !f.srv && f._ok === false; });
+		if (badF.length) { alert('“' + badF[0].name + '” could not be read, so it can’t be sent. Remove it and attach it again (save it to Downloads or Desktop first).'); return; }
+		if (CW.files.some(function (f) { return !f.srv && f._ok === null; })) { toast('Checking the attachment…'); setTimeout(function () { send(when); }, 500); return; }
 		var subj = CW.subj.value.trim();
 		if (!subj && !confirm('Send this message without a subject?')) return;
 		var bigN = +SET().confirm || 0; if (bigN && all.length > bigN && !confirm((when ? 'Schedule this email for ' : 'Send this email to ') + all.length + ' people?')) return;
@@ -702,7 +817,7 @@
 		toast(when ? 'Scheduling…' : 'Sending…');
 		goSend();
 		function goSend() {
-		api('send', { method: 'POST', body: fd }).then(function (d) {
+		var onSent = function (d) {
 			store(DRAFT, null);
 			if (cw.draftId) { S.draftCount = Math.max(0, (S.draftCount || 0) - 1); renderBoxes(); }
 			cw.discarded = true;
@@ -719,17 +834,115 @@
 			if (S.view === 't' && S.thread) openThread(S.thread.acct, S.thread.id, true);
 			else if (!S.view && !isG(S.box)) { S.box = 'sent'; S.page = 1; S.q = ''; var q = $('#cbm-q'); if (q) q.value = ''; loadList(true); }
 			else if (!S.view) loadList(true);
-		}).catch(function (e) {
-			if (/\b(52[24]|504)\b|Failed to fetch|NetworkError|Load failed/i.test(e.message)) { // a long send: the server keeps going after the page stops waiting
-				store(DRAFT, null); if (CW === cw) closeCW(true);
-				toast('Still sending. A long list can take a minute or two. Check Tracked soon, and don’t send it again.');
-				setTimeout(function () { if (!S.view) loadList(true); }, 60000);
+		};
+		var onFail = function (e) {
+			// 2026-12-11 (user: "try fixing the issue"): from one Mac, Safari's upload of the normal (multipart) send failed
+			// before reaching the server while small JSON requests went through. Tell the server what the browser said, make
+			// sure it really did not arrive, then try once more as JSON (attachments base64; sendjson.php turns them back into files).
+			var netErr = /Failed to fetch|NetworkError|Load failed|network connection was lost/i.test(e.message);
+			if (netErr) cbmClientLog('send failed', e.message, fd);
+			if (netErr && !cw.triedJson) {
+				cw.triedJson = true;
+				toast('Sending… (trying another way)');
+				var t1 = Date.now() - 180000;
+				api('messages?box=sent&page=1&q=' + encodeURIComponent(subj)).then(function (d) {
+					var hit = ((d && d.items) || []).filter(function (m) { return (m.subject || '') === subj && dt(m.date) >= t1; })[0];
+					if (hit) { onSent({ id: hit.id, sent: hit.n || 1, failed: [] }); return; }
+					return fdJson(fd).then(function (body) {
+						return api('send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body }).then(function (d) { cbmClientLog('json send worked', '', null); onSent(d); });
+					});
+				}).catch(onFail);
+				return;
+			}
+			if (/\b(52[24]|504)\b|Failed to fetch|NetworkError|Load failed/i.test(e.message)) {
+				// 2026-12-11 (user: "sending popup should change to sent"): the page lost the answer, so ASK the server whether
+				// it went out — for a long list the server keeps sending after the page stops waiting, but a failed upload
+				// (Safari: "Load failed", e.g. an attachment it could not read) never reached it. The email is kept until we know.
+				var t0 = Date.now() - 180000, tries = 0, hasFiles = cw.files.some(function (f) { return !f.srv; });
+				toast('Still sending… checking with the server.');
+				var notSent = function () {
+					cw.busy = false; cw.undone = false; cw.el.style.display = ''; cw.send.disabled = false; cw.send.textContent = 'Send';
+					toast('Not sent: it never reached the server (' + e.message + ').' + (hasFiles ? ' Remove the attachment, attach it again (from Downloads or Desktop), then press Send.' : ' Check your connection, then press Send again.'));
+				};
+				var check = function () {
+					setTimeout(function () {
+						api('messages?box=sent&page=1&q=' + encodeURIComponent(subj)).then(function (d) {
+							var hit = ((d && d.items) || []).filter(function (m) { return (m.subject || '') === subj && dt(m.date) >= t0; })[0];
+							if (hit) {
+								store(DRAFT, null); cw.discarded = true; if (CW === cw) closeCW(true);
+								toast('Sent' + (hit.n > 1 ? ' to ' + hit.n + ' people.' : '.'), 'View message', function () { location.hash = 'm' + hit.id; });
+								if (!S.view) loadList(true);
+								return;
+							}
+							if (++tries < 7) { toast('Still sending… checking with the server.'); check(); } else notSent();
+						}).catch(function () { if (++tries < 7) check(); else notSent(); });
+					}, tries ? 20000 : 6000);
+				};
+				check();
 				return;
 			}
 			cw.busy = false; cw.undone = false; cw.el.style.display = ''; cw.send.disabled = false; cw.send.textContent = 'Send';
 			toast('Not sent: ' + e.message);
-		});
+		};
+		// 2026-12-11: new attachments go up first in small pieces, then the email is sent as JSON (a single big upload
+		// stalled from one Mac without ever failing). Without new attachments: the normal one-request send.
+		var newFiles = cw.files.filter(function (f) { return !f.srv; });
+		if (!newFiles.length) { api('send', { method: 'POST', body: fd }).then(onSent).catch(onFail); return; }
+		cw.triedJson = true;
+		uploadPieces(newFiles, function (pct) { toast('Uploading ' + (newFiles.length > 1 ? newFiles.length + ' attachments' : 'the attachment') + '… ' + pct + '%'); }).then(function (ups) {
+			toast('Sending…');
+			var out = {};
+			fd.forEach(function (v, k) { if (typeof v === 'string') out[k] = v; });
+			out.uploaded = ups;
+			return api('send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out) });
+		}).then(onSent).catch(function (e) { cbmClientLog('piece send failed', e.message, fd); onFail(e); });
 		}
+	}
+	// 2026-12-11: upload files in 256 KB pieces; each piece gets 45 s and up to 4 tries
+	function uploadPieces(files, prog) {
+		var CH = 262144, total = files.reduce(function (s, f) { return s + f.size; }, 0) || 1, sent = 0, ups = [];
+		var b64 = function (blob) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, '')); }; r.onerror = function () { no(new Error('Could not read the attachment. Remove it and attach it again.')); }; r.readAsDataURL(blob); }); };
+		var piece = function (body, tries) {
+			var ac = window.AbortController ? new AbortController() : null, t = ac && setTimeout(function () { ac.abort(); }, 45000);
+			return api('upload-chunk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, signal: ac && ac.signal }).then(function (d) { clearTimeout(t); return d; }, function (e) {
+				clearTimeout(t);
+				if (tries < 4 && !/too large|20 MB|not found|damaged/i.test(e.message)) return new Promise(function (ok) { setTimeout(ok, 1500 * tries); }).then(function () { return piece(body, tries + 1); });
+				throw new Error('The attachment did not upload (' + e.message + '). Check your connection, then press Send again.');
+			});
+		};
+		var one = function (f) {
+			var up = '', off = 0;
+			var next = function () {
+				if (off >= f.size && f.size > 0) { ups.push({ up: up, name: f.name, type: f.type || '', size: f.size }); return Promise.resolve(); }
+				var end = Math.min(off + CH, f.size);
+				return b64(f.slice(off, end)).then(function (data) {
+					return piece(JSON.stringify({ up: up, off: off, size: f.size, data: data }), 1);
+				}).then(function (d) { up = d.up; sent += end - off; off = end; prog(Math.min(99, Math.round(sent * 100 / total))); return next(); });
+			};
+			return next();
+		};
+		prog(0);
+		return files.reduce(function (p, f) { return p.then(function () { return one(f); }); }, Promise.resolve()).then(function () { return ups; });
+	}
+	// 2026-12-11: the same send as JSON — every field as text, files as base64 (files_b64)
+	function fdJson(fd) {
+		var out = {}, files = [], jobs = [];
+		fd.forEach(function (v, k) {
+			if (typeof v === 'string') { out[k] = v; return; }
+			jobs.push(new Promise(function (ok, no) {
+				var r = new FileReader();
+				r.onload = function () { files.push({ name: v.name || 'file', type: v.type || '', data: String(r.result).replace(/^data:[^,]*,/, '') }); ok(); };
+				r.onerror = function () { no(new Error('Could not read the attachment “' + (v.name || 'file') + '”. Remove it and attach it again.')); };
+				r.readAsDataURL(v);
+			}));
+		});
+		return Promise.all(jobs).then(function () { if (files.length) out.files_b64 = files; return JSON.stringify(out); });
+	}
+	// 2026-12-11: what the browser said when a send failed, with the sizes involved (no message text) → cb-mail-files/client-errors.log
+	function cbmClientLog(what, err, fd) {
+		var sizes = {};
+		try { if (fd) fd.forEach(function (v, k) { sizes[k] = typeof v === 'string' ? v.length : (v.type || '?') + ' ' + v.size; }); } catch (x) {}
+		api('client-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ what: what, err: String(err || '').slice(0, 300), sizes: sizes, online: navigator.onLine, conn: (navigator.connection && navigator.connection.effectiveType) || '' }) }).catch(function () {});
 	}
 
 	function followUp() {
@@ -1000,6 +1213,8 @@
 			row('Look', 'Light, dark, or the same as your phone or computer', '<select data-s="theme">' + opt('auto', 'Match my device', st.theme) + opt('light', 'Light', st.theme) + opt('dark', 'Dark', st.theme) + '</select>') +
 			row('Text size', '', '<select data-s="size">' + opt(90, 'Smaller', +st.size) + opt(100, 'Normal', +st.size) + opt(112, 'Larger', +st.size) + opt(125, 'Largest', +st.size) + '</select>') +
 			'<div class="cbm-setsec">Notifications</div>' +
+			// 2026-12-17 (user: "notifications should only come for activity, not new mail. have options to toggle in mail app"): this device's kinds, right here
+			'<div class="cbm-pnrows"><p class="small">Checking this device…</p></div>' +
 			row('Quiet on Shabbat', 'No buzzing from Friday 3 PM to Saturday night. What came in arrives together afterwards.', chk('quiet_shabbat', +st.quiet_shabbat)) +
 			row('Quiet hours', 'Every day between these times, for example overnight', chk('quiet_on', +st.quiet_on)) +
 			row('Quiet from … to', '', '<span class="cbm-times"><input type="time" data-s="quiet_from" step="900" value="' + esc(st.quiet_from || '22:00') + '" aria-label="Quiet from"><input type="time" data-s="quiet_to" step="900" value="' + esc(st.quiet_to || '07:00') + '" aria-label="Quiet until"></span>') +
@@ -1014,6 +1229,25 @@
 				.catch(function (e) { msg.textContent = 'Not saved: ' + e.message; });
 		};
 		d.addEventListener('change', function (e) { var k = e.target.dataset.s; if (!k) return; var v = e.target.type === 'checkbox' ? (e.target.checked ? 1 : 0) : e.target.value; if (e.target.type === 'time' && !v) return; S.boot.settings[k] = v; if (k === 'theme' || k === 'size') applyLook(); save(k, v); if (k === 'unread') S.gun = e.target.value === '1'; });
+		(function () { // notification kinds for this device (same as Menu → Notifications)
+			var box = $('.cbm-pnrows', d), pid = null; try { pid = localStorage.getItem('cbm-push-id'); } catch (x) {}
+			var tg = function (k, on) { return '<label class="cbm-tg"><input type="checkbox" data-pk="' + k + '"' + (on ? ' checked' : '') + '><span></span></label>'; };
+			if (!pushOk()) { box.innerHTML = row('On this device', 'This browser can’t show notifications. Install the app on your phone and turn them on there.', ''); return; }
+			api('push' + (pid ? '?id=' + pid : '')).then(function (info) {
+				if (!pid || !info.on) { box.innerHTML = row('On this device', 'Notifications are off on this ' + (/Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'device') + '.', '<button type="button" class="cbm-btn2 sm" data-go="notif">Turn on…</button>'); return; }
+				var p = info.prefs || {};
+				box.innerHTML = row('Opens', 'The first time each person opens an email you sent', tg('opens', p.opens !== false)) +
+					row('Clicks', 'When someone clicks a link in your email', tg('clicks', p.clicks !== false)) +
+					row('New mail', 'New email in your inboxes, snoozed emails coming back and “no reply yet” reminders', tg('mail', p.mail === true));
+			}).catch(function () { box.innerHTML = ''; });
+			box.addEventListener('change', function (e) {
+				if (!e.target.dataset.pk || !pid) return;
+				var o = {}; box.querySelectorAll('[data-pk]').forEach(function (c) { o[c.dataset.pk] = c.checked; });
+				msg.textContent = 'Saving…';
+				api('push/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: pid, prefs: JSON.stringify(o) }) })
+					.then(function () { msg.textContent = 'Saved.'; }).catch(function (er) { msg.textContent = 'Not saved: ' + er.message; });
+			});
+		})();
 		d.addEventListener('input', function (e) { if (e.target.dataset.s !== 'fallback') return; clearTimeout(tmr); var v = e.target.value; tmr = setTimeout(function () { save('fallback', v); }, 700); });
 		d.addEventListener('click', function (e) {
 			var g = e.target.closest('[data-go]');
@@ -1404,6 +1638,50 @@
 		d.addEventListener('click', function (e) { if (e.target === d || e.target.closest('[data-x]')) d.remove(); });
 		app.appendChild(d);
 	}
+	/** Turn notifications on for this device (asks the phone's permission); used by the Notifications dialog and the after-install popup. */
+	function pushOn(p) {
+		return Notification.requestPermission().then(function (perm) {
+			if (perm !== 'granted') throw new Error('Notifications were not allowed.');
+			return navigator.serviceWorker.register(BASE + '/sw.js', { scope: BASE || '/' }).then(function () { return navigator.serviceWorker.ready; });
+		}).then(function (reg) {
+			return reg.pushManager.getSubscription().then(function (s) { return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64key(S.pushKey) }); });
+		}).then(function (sub) {
+			return api('push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sub: JSON.stringify(sub), prefs: JSON.stringify(p || { mail: false, opens: true, clicks: true }) }) }); // 2026-12-17 (user): activity only by default
+		}).then(function (r) {
+			try { localStorage.setItem('cbm-push-id', r.id); } catch (e) {}
+			S.push = true;
+			return caches.open('cbm-push').then(function (c) { return c.put(BASE + '/push-secret', new Response(r.secret)); }).then(function () { return r; });
+		});
+	}
+	/* 2026-12-14 (user: "make popup when install for notifications"): the first time the installed app opens (or right after
+	   "Install app"), offer to turn notifications on. "Not now" asks again in a week; after 3 times it stops (Menu → Notifications still works). */
+	function isApp() { try { return (window.matchMedia && ['standalone', 'minimal-ui', 'fullscreen', 'window-controls-overlay'].some(function (m) { return matchMedia('(display-mode: ' + m + ')').matches; })) || navigator.standalone === true; } catch (e) { return false; } }
+	function notifAsk(force) {
+		if (!isApp() || !pushOk() || Notification.permission === 'denied' || $('.cbm-notifask')) return;
+		var has = null, ask = null;
+		try { has = localStorage.getItem('cbm-push-id'); ask = JSON.parse(localStorage.getItem('cbm-push-ask') || 'null'); } catch (e) {}
+		if (has) return;
+		if (!force && ask && (ask.n >= 3 || Date.now() - ask.t < 7 * 864e5)) return;
+		api('push').then(function (info) {
+			if ($('.cbm-dlg') || CW) { setTimeout(function () { notifAsk(force); }, 60000); return; } // busy (writing, another popup): try again in a minute
+			S.pushKey = info.key;
+			var phone = /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'computer';
+			var d = document.createElement('div'); d.className = 'cbm-dlg cbm-notifask';
+			d.innerHTML = '<div role="dialog" tabindex="-1" aria-labelledby="cbm-na-h"><span class="cbm-na-ic">' + ic('bell') + '</span><h2 id="cbm-na-h">Turn on notifications?</h2>' +
+				'<p>Get a notification on this ' + phone + ' when someone opens an email you sent or clicks a link in it. (New mail can be switched on too, in Settings.)</p>' +
+				'<div class="row"><button type="button" class="cbm-btn2" data-later>Not now</button><button type="button" class="cbm-send" data-yes>Turn on</button></div></div>';
+			var later = function () { try { localStorage.setItem('cbm-push-ask', JSON.stringify({ t: Date.now(), n: ((ask && ask.n) || 0) + 1 })); } catch (e) {} d.remove(); };
+			d.addEventListener('click', function (e) {
+				if (e.target === d || e.target.closest('[data-later]')) { later(); return; }
+				var b = e.target.closest('[data-yes]'); if (!b) return;
+				b.disabled = true; b.textContent = 'Turning on…';
+				pushOn(null).then(function () { d.remove(); toast('Notifications are on for this ' + phone + '.', 'Choose which', notifDlg); })
+					.catch(function (er) { later(); toast(er.message + ' You can turn them on later in the menu → Notifications.'); });
+			});
+			d.addEventListener('keydown', function (e) { if (e.key === 'Escape') later(); });
+			app.appendChild(d); d.firstChild.focus();
+		}).catch(function () {});
+	}
 	function notifDlg() {
 		var d = document.createElement('div'); d.className = 'cbm-dlg';
 		var id = null; try { id = localStorage.getItem('cbm-push-id'); } catch (e) {}
@@ -1414,7 +1692,7 @@
 				Notification.permission === 'denied' ? '<p>Notifications are blocked for Chabad Mail. Allow them in your phone’s settings (Apps → Chabad Mail → Notifications), then come back here.</p><div class="row"><button type="button" class="cbm-send" data-x>OK</button></div>' :
 				'<label class="cbm-sw"><input type="checkbox" data-on' + (on ? ' checked' : '') + '><span>Notifications on this ' + (/Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'device') + '</span></label>' +
 				'<div class="cbm-kinds"' + (on ? '' : ' hidden') + '>' +
-				'<label><input type="checkbox" data-k="mail"' + (p.mail !== false ? ' checked' : '') + '><span><b>New mail</b><small>New email in your connected inboxes (checked every 5 minutes) and snoozed emails coming back</small></span></label>' +
+				'<label><input type="checkbox" data-k="mail"' + (p.mail === true ? ' checked' : '') + '><span><b>New mail</b><small>New email in your connected inboxes (checked every 5 minutes) and snoozed emails coming back</small></span></label>' +
 				'<label><input type="checkbox" data-k="opens"' + (p.opens !== false ? ' checked' : '') + '><span><b>Opens</b><small>The first time each person opens an email you sent</small></span></label>' +
 				'<label><input type="checkbox" data-k="clicks"' + (p.clicks !== false ? ' checked' : '') + '><span><b>Clicks</b><small>When someone clicks a link in your email</small></span></label>' +
 				'<button type="button" class="cbm-btn2 sm" data-test>Send a test notification</button></div>' +
@@ -1424,22 +1702,9 @@
 		var prefs = function () { var o = {}; d.querySelectorAll('[data-k]').forEach(function (c) { o[c.dataset.k] = c.checked; }); return o; };
 		var draw = function () { api('push' + (id ? '?id=' + id : '')).then(function (info) { S.pushKey = info.key; d.innerHTML = body(info, !!(id && info.on)); }).catch(function (e) { d.innerHTML = '<div role="dialog"><p>' + esc(e.message) + '</p><div class="row"><button type="button" class="cbm-send" data-x>OK</button></div></div>'; }); };
 		d.innerHTML = '<div role="dialog"><p>Loading…</p></div>'; app.appendChild(d); draw();
-		var turnOn = function () {
-			return Notification.requestPermission().then(function (perm) {
-				if (perm !== 'granted') throw new Error('Notifications were not allowed.');
-				return navigator.serviceWorker.register('/mail/sw.js', { scope: '/mail' }).then(function () { return navigator.serviceWorker.ready; });
-			}).then(function (reg) {
-				return reg.pushManager.getSubscription().then(function (s) { return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64key(S.pushKey) }); });
-			}).then(function (sub) {
-				return api('push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sub: JSON.stringify(sub), prefs: JSON.stringify(prefs().mail === undefined ? { mail: true, opens: true, clicks: true } : prefs()) }) });
-			}).then(function (r) {
-				id = r.id; try { localStorage.setItem('cbm-push-id', r.id); } catch (e) {}
-				S.push = true;
-				return caches.open('cbm-push').then(function (c) { return c.put('/mail/push-secret', new Response(r.secret)); });
-			});
-		};
+		var turnOn = function () { return pushOn(prefs().mail === undefined ? null : prefs()).then(function (r) { id = r.id; }); };
 		var turnOff = function () {
-			return navigator.serviceWorker.getRegistration('/mail').then(function (reg) { return reg && reg.pushManager.getSubscription(); }).then(function (s) { return s && s.unsubscribe(); })
+			return navigator.serviceWorker.getRegistration(BASE || '/').then(function (reg) { return reg && reg.pushManager.getSubscription(); }).then(function (s) { return s && s.unsubscribe(); })
 				.then(function () { return api('push/unsubscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) }); })
 				.then(function () { try { localStorage.removeItem('cbm-push-id'); } catch (e) {} id = null; S.push = false; return caches.delete('cbm-push'); });
 		};
@@ -1624,7 +1889,7 @@
 		});
 		return d.body ? d.body.innerHTML : '';
 	}
-	function setDocTitle() { document.title = (S.gunread ? '(' + S.gunread + ') ' : '') + (C.title || 'Mail'); }
+	function setDocTitle() { document.title = C.title || 'Mail'; } // 2026-12-14 (user): no unread count in the name; it even showed up as the app's name when installing
 
 	function gRowHtml(t) {
 		var who = S.box === 'gsent' ? 'To: ' + nameOf(t.to) : t.from;
@@ -1919,7 +2184,7 @@
 	}
 
 	/* ---------- Activity (2026-12-09, user): every open / click / delivery / unsubscribe / send, newest first ---------- */
-	var ATYPES = [['all', 'All'], ['open', 'Opens'], ['click', 'Clicks'], ['delivery', 'Delivery'], ['sent', 'Sent']];
+	var ATYPES = [['all', 'All'], ['open', 'Opens'], ['click', 'Clicks'], ['delivery', 'Delivery'], ['sent', 'Sent'], ['you', 'Your actions']];
 	function host(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
 	function relTime(iso) {
 		var s = Math.round((Date.now() - dt(iso)) / 1000);
@@ -1947,16 +2212,62 @@
 		else if (x.type === 'unsubscribe') { ic1 = 'error'; cls = 'w'; txt = b + ' unsubscribed' + (subj ? ' from ' + subj : ''); }
 		else if (x.type === 'resubscribe') { ic1 = 'check'; cls = 'd'; txt = b + ' resubscribed'; }
 		else if (x.type === 'sent') { ic1 = 'send'; cls = 's'; txt = 'You sent ' + subj + ' to ' + (x.n > 1 ? '<b>' + x.n + ' people</b>' : b) + (x.failed ? ' <span class="cbm-chip bad">' + x.failed + ' not sent</span>' : ''); }
+		else if (x.type === 'action') { var A = actText(x); ic1 = A[0]; cls = x.ok ? A[1] : 'x'; txt = A[2]; }
 		else { ic1 = 'pulse'; cls = 'd'; txt = b + ' ' + esc(x.type); }
+		if (x.place) txt += ' <small class="pl">' + esc(x.place) + '</small>';
 		if (x.times > 1) txt += ' <small>' + x.times + '×</small>';
 		var maybe = x.verdict === 'unsure' ? ' <span class="cbm-chip warn" title="' + esc(x.reason || 'Could be the person or a security scanner') + '">maybe</span>' : x.verdict === 'auto' ? ' <span class="cbm-chip gray" title="' + esc(x.reason || '') + '">automated</span>' : '';
 		var isNew = x.new || (S.anew && S.anew[x.key]);
-		return '<div class="cbm-arow' + (isNew ? ' new' : '') + (x.verdict === 'auto' ? ' auto' : '') + '" data-batch="' + x.batch + '" data-msg="' + (x.msg || 0) + '"' + (x.th ? ' data-th="' + esc(x.th.join('|')) + '"' : '') + ' tabindex="0" title="' + esc(fmt(x.at, 1)) + (x.email ? ' · ' + esc(x.email) : '') + '">' +
+		return '<div class="cbm-arow' + (isNew ? ' new' : '') + (x.verdict === 'auto' ? ' auto' : '') + '" data-batch="' + x.batch + '" data-msg="' + (x.msg || 0) + '"' + (x.th ? ' data-th="' + esc(x.th.join('|')) + '"' : x.thread && x.acct && x.kind !== 'g_trash' ? ' data-gt="' + esc(x.acct + '|' + x.thread) + '"' : '') + ' tabindex="0" title="' + esc(fmt(x.at, 1)) + (x.email ? ' · ' + esc(x.email) : '') + '">' +
 			'<span class="ai ' + cls + '">' + ic(ic1) + '</span><span class="at">' + (isNew ? '<i class="cbm-dot"></i>' : '') + txt + maybe + '</span><time>' + esc(relTime(x.at)) + '</time></div>';
+	}
+	// 2026-12-11 (user: "activity should show every thing that happens on chabad mail"): your own actions (actlog.php).
+	// A failed one is red and says why. [icon, color class, html]
+	function actText(x) {
+		var s = x.subject ? '<span class="s">“' + esc(x.subject) + '”</span>' : '', w = x.who ? '<b>' + esc(x.who) + '</b>' : '',
+			you = x.by ? '<b>' + esc(x.by) + '</b>' : 'You', when = function (v) { return v ? ' <small>' + esc(fmt(/Z|[+-]\d\d:?\d\d$/.test(v) ? v : v.replace(' ', 'T') + 'Z', 1)) + '</small>' : ''; },
+			ga = x.acct ? ' <small>' + esc(x.acct) + '</small>' : '', fail = x.ok ? '' : ' <span class="cbm-chip bad">failed</span>' + (x.error ? ' <small class="cbm-aerr">' + esc(x.error) + '</small>' : '');
+		var k = x.kind, r;
+		if (k === 'send') r = ['error', 'x', you + ' tried to send ' + (s || 'an email') + (w ? ' to ' + w : '') + ' — <b>not sent</b>'];
+		else if (k === 'schedule') r = ['clock', 's', you + ' scheduled ' + s + (w ? ' to ' + w : '') + ' for' + when(x.detail)];
+		else if (k === 'sched_fail') r = ['error', 'x', 'Scheduled email ' + s + (w ? ' to ' + w : '') + ' — <b>not sent</b>'];
+		else if (k === 'sched_cancel') r = ['close', 'w', you + ' cancelled the scheduled email ' + s + (w ? ' to ' + w : '')];
+		else if (k === 'sched_now') r = ['send', 's', you + ' sent the scheduled email ' + s + ' now' + (w ? ' to ' + w : '')];
+		else if (k === 'sched_edit') r = ['edit', 'd', you + ' moved the scheduled email ' + s + ' back to Drafts to edit'];
+		else if (k === 'test') r = ['send', 'd', you + ' sent a test of ' + (s || 'an email') + (w ? ' to ' + w : '')];
+		else if (k === 'draft') r = ['drafts', 'd', you + ' started a draft ' + (s || '') + (w ? ' to ' + w : '')];
+		else if (k === 'draft_save') r = ['drafts', 'd', you + ' saved the draft ' + s];
+		else if (k === 'draft_del') r = ['trash', 'w', you + ' deleted the draft ' + (s || '(no subject)') + (w ? ' to ' + w : '')];
+		else if (k === 'resend') r = ['send', 'd', you + ' made a resend draft of ' + s + (x.detail ? ' for <b>' + esc(x.detail) + '</b> who didn’t open it' : '')];
+		else if (k === 'nudge') r = ['send', 'd', you + ' made a nudge draft of ' + s + (x.detail ? ' for <b>' + esc(x.detail) + '</b> regulars who missed it' : '')];
+		else if (/^g_/.test(k)) {
+			var v = { g_archive: ['archive', 'archived'], g_inbox: ['inbox', 'moved to Inbox'], g_trash: ['trash', 'deleted'], g_untrash: ['inbox', 'restored'], g_unread: ['unread', 'marked unread'], g_star: ['star', 'starred'], g_unstar: ['star', 'unstarred'] }[k] || ['pulse', k.slice(2)];
+			r = [v[0], 'd', you + ' ' + v[1] + ' ' + (s || 'a conversation') + (w ? ' from ' + w : '') + ga];
+		}
+		else if (k === 'snooze') r = ['snooze', 'd', you + ' snoozed ' + s + (w ? ' from ' + w : '') + ' until' + when(x.detail)];
+		else if (k === 'unsnooze') r = ['snooze', 'd', you + ' unsnoozed ' + (s || 'a conversation')];
+		else if (k === 'followup') r = ['alarm', 'd', you + ' set a follow-up reminder for ' + s + (w ? ' to ' + w : '') + (/^\d+$/.test(x.detail) ? ' in ' + esc(x.detail) + ' days' : '')];
+		else if (k === 'followup_cancel') r = ['alarm', 'd', you + ' cancelled a follow-up reminder' + (s ? ' for ' + s : '')];
+		else if (k === 'template') r = ['tpl', 'd', you + ' saved the template ' + s];
+		else if (k === 'template_del') r = ['tpl', 'w', you + ' deleted the template ' + s];
+		else if (k === 'signature') r = ['sig', 'd', you + ' changed the signature' + (w ? ' for ' + w : '')];
+		else if (k === 'settings') r = ['gear', 'd', you + ' changed Settings'];
+		else if (k === 'push_prefs') r = ['bell', 'd', you + ' changed notification settings'];
+		else if (k === 'person') r = ['person', 'd', you + ' saved the name ' + w + (x.detail ? ' for ' + esc(x.detail) : '')];
+		else if (k === 'note') r = ['edit', 'd', you + ' saved a note on ' + w];
+		else if (k === 'note_del') r = ['edit', 'd', you + ' removed the note on ' + w];
+		else if (k === 'people_hide') r = ['person', 'w', you + ' hid ' + w + ' from People'];
+		else if (k === 'people_unhide') r = ['person', 'd', you + ' brought back ' + w + ' in People'];
+		else if (k === 'unsub_remove') r = ['check', 'd', you + ' removed ' + w + ' from Unsubscribed (they can get emails again)'];
+		else if (k === 'acct_remove') r = ['acct', 'w', you + ' disconnected the account ' + w];
+		else r = ['pulse', 'd', you + ' ' + esc(k)];
+		r[2] += fail;
+		return r;
 	}
 	// 2026-12-09 (user): activity on a reply you sent → that person's conversation (their copy of the original, their reply,
 	// your reply), scrolled to YOUR reply with the others folded. Other activity → the tracked email as before.
 	function actGo(row) {
+		if (row.dataset.gt) { var gt = row.dataset.gt.split('|'); location.hash = 't/' + gt[0] + '/' + gt[1]; return; }
 		var th = row.dataset.th ? row.dataset.th.split('|') : null;
 		if (th && th.length === 3) { S.focusAt = th[2]; location.hash = 't/' + th[0] + '/' + th[1]; return; }
 		S.focusMsg = +row.dataset.msg || 0;
@@ -1968,7 +2279,7 @@
 		var main = $('#cbm-main'), seq = ++lSeq;
 		var draw = function () {
 			var list = S.acts || [], q = (S.q || '').toLowerCase(), last = '', h = '';
-			if (q) list = list.filter(function (x) { return (x.who + ' ' + (x.email || '') + ' ' + (x.subject || '') + ' ' + (x.url || '')).toLowerCase().indexOf(q) > -1; });
+			if (q) list = list.filter(function (x) { return (x.who + ' ' + (x.email || '') + ' ' + (x.subject || '') + ' ' + (x.url || '') + ' ' + (x.error || '') + ' ' + (x.kind || '')).toLowerCase().indexOf(q) > -1; });
 			// the same person opening/clicking the same email again within 30 minutes: one line with "2×"
 			var grp = {}, rows = [];
 			list.forEach(function (x) {
@@ -2146,6 +2457,7 @@
 		setTimeout(prefetchBoxes, 400);
 		phoneBits(); rowSwipe();
 		try { S.push = !!localStorage.getItem('cbm-push-id'); } catch (e) {}
+		if (isApp()) setTimeout(notifAsk, 1500); // only inside the installed app (user, 2026-12-14: "it should only show when it is installed")
 		if (/[?&]compose=1/.test(location.search)) compose(); // app shortcut: New message
 		if (/[?&](box|compose|app)=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash); // 2026-12-09 speed: the other main folders load quietly, so clicking them is instant
 		if (!b.from.length) toast('No From addresses were found in CiviCRM, so mail cannot be sent yet.');

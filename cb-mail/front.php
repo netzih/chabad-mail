@@ -1,6 +1,7 @@
 <?php
 /**
- * Chabad Mail on the front end: yoursite/mail. Sign in with your WordPress admin login, or the optional team login.
+ * Chabad Mail on the front end: yoursite/mail, or its own address like mail.yourdomain.org (apphost.php).
+ * Sign in with your WordPress admin login, or the optional team login.
  * - WordPress admins who are logged in go straight to the mail app.
  * - Everyone else gets the "Chabad Mail" sign-in page: username (option cbm_user, not case-sensitive) + one shared password
  *   (stored only as a hash in option cbm_pass_hash).
@@ -29,11 +30,13 @@ function cbm_session() {
 	if ( null !== $s ) return $s;
 	$s   = false;
 	$tok = (string) ( $_COOKIE[ CBM_COOKIE ] ?? '' );
-	if ( ! preg_match( '/^[A-Za-z0-9]{40}$/', $tok ) || ! get_option( 'cbm_pass_hash' ) ) return $s;
+	if ( ! preg_match( '/^[A-Za-z0-9]{40}$/', $tok ) ) return $s;
 	$all = (array) get_option( 'cbm_sessions', array() );
 	$h   = hash( 'sha256', $tok );
-	if ( isset( $all[ $h ] ) && $all[ $h ]['exp'] > time() && $all[ $h ]['ps'] === cbm_pass_sig() ) {
-		$s = array( 'hash' => $h, 'csrf' => hash_hmac( 'sha256', $tok, wp_salt( 'auth' ) ) );
+	if ( ! isset( $all[ $h ] ) || $all[ $h ]['exp'] <= time() ) return $s;
+	$uid = (int) ( $all[ $h ]['uid'] ?? 0 ); // a WordPress admin signed in on the app's own address (apphost.php)
+	if ( $uid ? user_can( $uid, 'manage_options' ) : ( get_option( 'cbm_pass_hash' ) && $all[ $h ]['ps'] === cbm_pass_sig() ) ) {
+		$s = array( 'hash' => $h, 'csrf' => hash_hmac( 'sha256', $tok, wp_salt( 'auth' ) ), 'uid' => $uid );
 	}
 	return $s;
 }
@@ -68,7 +71,13 @@ function cbm_try_password( $user, $pw ) {
 		if ( ! is_wp_error( $wu ) && user_can( $wu, 'manage_options' ) ) {
 			delete_transient( $ipk );
 			wp_set_current_user( $wu->ID );
-			wp_set_auth_cookie( $wu->ID, true, is_ssl() );
+			if ( cbm_on_app_host() ) { // the app's own address has no WordPress cookie: a Chabad Mail session that remembers this admin (apphost.php)
+				$tok = wp_generate_password( 40, false, false );
+				cbm_session_add( $tok, $wu->ID );
+				cbm_set_cookie( $tok );
+			} else {
+				wp_set_auth_cookie( $wu->ID, true, is_ssl() );
+			}
 			return 'ok';
 		}
 	}
@@ -85,12 +94,8 @@ function cbm_try_password( $user, $pw ) {
 	if ( '' !== $pw && wp_check_password( $pw, $hash ) && $user_ok ) {
 		delete_transient( $ipk );
 		$tok = wp_generate_password( 40, false, false );
-		$all = array_filter( (array) get_option( 'cbm_sessions', array() ), function ( $x ) { return $x['exp'] > time(); } );
-		uasort( $all, function ( $a, $b ) { return $b['at'] - $a['at']; } );
-		$all = array_slice( $all, 0, 49, true );
-		$all[ hash( 'sha256', $tok ) ] = array( 'exp' => time() + CBM_SESSION_DAYS * DAY_IN_SECONDS, 'ps' => cbm_pass_sig(), 'at' => time(), 'ip' => cbm_ip(), 'ua' => substr( (string) ( $_SERVER['HTTP_USER_AGENT'] ?? '' ), 0, 160 ) );
-		update_option( 'cbm_sessions', $all, false );
-		setcookie( CBM_COOKIE, $tok, array( 'expires' => time() + CBM_SESSION_DAYS * DAY_IN_SECONDS, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax' ) );
+		cbm_session_add( $tok );
+		cbm_set_cookie( $tok );
 		return 'ok';
 	}
 
@@ -99,7 +104,7 @@ function cbm_try_password( $user, $pw ) {
 	if ( $day['n'] >= CBM_DAY_TRIES ) {
 		$day['locked'] = time() + DAY_IN_SECONDS;
 		wp_mail( get_option( 'admin_email' ), 'Chabad Mail sign-in locked for 24 hours',
-			"Someone typed a wrong password " . CBM_DAY_TRIES . " times today at " . home_url( '/mail' ) . ", so the password sign-in is switched off for 24 hours.\n\n"
+			"Someone typed a wrong password " . CBM_DAY_TRIES . " times today at " . cbm_self() . ", so the password sign-in is switched off for 24 hours.\n\n"
 			. "WordPress admins can still use wp-admin → Mail.\n\nIf this wasn't you or your team, change the Mail password." );
 	}
 	update_option( 'cbm_fail_all', $day, false );
@@ -109,13 +114,16 @@ function cbm_try_password( $user, $pw ) {
 add_action( 'init', 'cbm_front', 1 );
 function cbm_front() {
 	$p = rtrim( (string) parse_url( $_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH ), '/' );
-	if ( '/mail' !== $p ) return;
+	if ( cbm_on_app_host() ) { if ( '' !== $p ) return; } // the app's own address: the app is the front page
+	elseif ( '/mail' !== $p ) return;
+	elseif ( cbm_app_live() ) cbm_handoff(); // moved: send them to the app's own address, still signed in
+	if ( cbm_on_app_host() && isset( $_GET['sso'] ) ) cbm_sso_in();
 	nocache_headers();
 	header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
 	header( 'X-Robots-Tag: noindex, nofollow' );
 	header( 'X-Frame-Options: DENY' );
 	header( 'Referrer-Policy: same-origin' );
-	$self = home_url( '/mail' );
+	$self = cbm_self();
 
 	if ( isset( $_GET['signout'] ) ) {
 		$s = cbm_session();
@@ -124,7 +132,7 @@ function cbm_front() {
 			unset( $all[ $s['hash'] ] );
 			update_option( 'cbm_sessions', $all, false );
 		}
-		setcookie( CBM_COOKIE, '', array( 'expires' => time() - 3600, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax' ) );
+		cbm_set_cookie( '', time() - 3600 );
 		wp_safe_redirect( $self . '?out=1', 303 );
 		exit;
 	}
@@ -141,6 +149,11 @@ function cbm_front() {
 		)[ $r ];
 	}
 
+	if ( cbm_on_app_host() ) { // no WordPress cookie on this address: everyone has a Chabad Mail session (admins get theirs from the hand-off)
+		if ( $s = cbm_session() ) cbm_front_app( array_filter( array( 'token' => $s['csrf'], 'signout' => $self . '?signout=1', 'admin' => current_user_can( 'manage_options' ) ? admin_url() : '' ) ) );
+		else cbm_front_login( $err, sanitize_text_field( wp_unslash( $_POST['cbm_user'] ?? '' ) ) );
+		exit;
+	}
 	if ( current_user_can( 'manage_options' ) ) cbm_front_app( array( 'nonce' => wp_create_nonce( 'wp_rest' ), 'admin' => admin_url() ) ); // wp-admin → Mail now opens this page, so link to the dashboard
 	elseif ( $s = cbm_session() ) cbm_front_app( array( 'token' => $s['csrf'], 'signout' => $self . '?signout=1' ) );
 	else cbm_front_login( $err, sanitize_text_field( wp_unslash( $_POST['cbm_user'] ?? '' ) ) );
@@ -150,7 +163,7 @@ function cbm_front() {
 function cbm_front_app( $extra ) {
 	$u = plugin_dir_url( __FILE__ );
 	$d = plugin_dir_path( __FILE__ );
-	$c = array_merge( array( 'root' => esc_url_raw( rest_url( 'cbmail/v1/' ) ), 'title' => 'Chabad Mail' ), $extra );
+	$c = array_merge( array( 'root' => cbm_on_app_host() ? 'https://' . cbm_app_host() . '/wp-json/cbmail/v1/' : esc_url_raw( rest_url( 'cbmail/v1/' ) ), 'base' => cbm_base(), 'title' => 'Chabad Mail' ), $extra );
 	try { if ( function_exists( 'cbm_r_boot' ) ) $c['boot'] = cbm_r_boot(); } catch ( Throwable $e ) {} // 2026-12-09 speed: start-up data comes with the page (one request less)
 	?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -223,7 +236,7 @@ input.txt:focus { border-color: var(--maroon); background: #fff; box-shadow: 0 0
 	<h1><span class="ic"><img src="<?php echo esc_url( plugins_url( 'icons/icon-192-v3.png', __FILE__ ) ); ?>" alt="" width="44" height="44"></span>Chabad Mail</h1>
 	<p class="sub">Sign in to read and send your email.</p>
 	<?php if ( $err ) : ?><p class="msg err" role="alert"><?php echo esc_html( $err ); ?></p><?php elseif ( $out ) : ?><p class="msg ok" role="status">You’re signed out.</p><?php endif; ?>
-	<form method="post" action="<?php echo esc_url( home_url( '/mail' ) ); ?>" autocomplete="on">
+	<form method="post" action="<?php echo esc_url( cbm_self() ); ?>" autocomplete="on">
 		<label for="cbm-user">WordPress username or email</label>
 		<input id="cbm-user" class="txt" name="cbm_user" type="text" value="<?php echo esc_attr( $user ); ?>" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required<?php echo $user ? '' : ' autofocus'; ?>>
 		<label for="cbm-pw">Password</label>
